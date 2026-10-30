@@ -52,6 +52,23 @@ public class CricketMatchManager : MonoBehaviour
     {
         Instance = this;
         BuildUI();
+
+        // MCC Laws of Cricket Core Systems
+        if (FindAnyObjectByType<CricketAudioSystem>() == null)
+        {
+            var audioGo = new GameObject("CricketAudioSystem");
+            audioGo.AddComponent<CricketAudioSystem>();
+        }
+        if (FindAnyObjectByType<MCCLawsManager>() == null)
+        {
+            var lawsGo = new GameObject("MCCLawsManager");
+            lawsGo.AddComponent<MCCLawsManager>();
+        }
+        if (FindAnyObjectByType<CricketBroadcastHUD>() == null)
+        {
+            var hudGo = new GameObject("CricketBroadcastHUD");
+            hudGo.AddComponent<CricketBroadcastHUD>();
+        }
     }
 
     void Start()
@@ -174,6 +191,42 @@ public class CricketMatchManager : MonoBehaviour
         catch (System.Exception e)
         {
             Debug.LogError($"CricketMatchManager: batting-run setup failed: {e.Message}");
+        }
+
+        try
+        {
+            // Pitch & Crease Visualizer (MCC Law 6 & 7)
+            PitchCreaseVisualizer.CreateCreases(mainWicketTarget.transform.position, bowlerPos);
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogError($"CricketMatchManager: pitch crease setup failed: {e.Message}");
+        }
+
+        try
+        {
+            // Physical Stumps with Bails (MCC Law 8 & 29)
+            Vector3 awayDir = mainWicketTarget.transform.position - bowlerPos;
+            awayDir.y = 0f;
+            if (awayDir.sqrMagnitude < 0.01f) awayDir = Vector3.forward;
+            awayDir.Normalize();
+            PhysicalStumps.Build(mainWicketTarget.transform.position, awayDir, true);
+            PhysicalStumps.Build(bowlerPos, -awayDir, false);
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogError($"CricketMatchManager: physical stumps build failed: {e.Message}");
+        }
+
+        try
+        {
+            // 3D Umpires (MCC Law 2 & 2.13)
+            if (humanTemplate != null)
+                Umpire3DSystem.Build(bowlerPos, mainWicketTarget.transform.position, humanTemplate);
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogError($"CricketMatchManager: umpire 3D setup failed: {e.Message}");
         }
 
         StartCoroutine(WatchForBalls());
@@ -337,16 +390,57 @@ public class CricketMatchManager : MonoBehaviour
             Runs += calledRuns;
         }
 
+        string hudSymbol = ".";
         switch (result)
         {
-            case DeliveryResult.BoundaryFour: Runs += 4; break;
-            case DeliveryResult.BoundarySix: Runs += 6; break;
+            case DeliveryResult.BoundaryFour:
+                Runs += 4;
+                hudSymbol = "4";
+                Umpire3DSystem.Instance?.Signal("FOUR! (Law 19)", Color.yellow);
+                break;
+            case DeliveryResult.BoundarySix:
+                Runs += 6;
+                hudSymbol = "6";
+                Umpire3DSystem.Instance?.Signal("SIX RUNS! (Law 19)", Color.cyan);
+                break;
             case DeliveryResult.Wicket:
-            case DeliveryResult.RunOut: Wickets++; break;
-            case DeliveryResult.Wide: Runs++; Extras++; legal = false; break;
-            case DeliveryResult.NoBall: Runs++; Extras++; legal = false; break;
-            // Runs for this result were included above with calledRuns.
-            case DeliveryResult.Runs: break;
+                Wickets++;
+                hudSymbol = "W";
+                Umpire3DSystem.Instance?.Signal("OUT! (Law 32-39)", Color.red);
+                break;
+            case DeliveryResult.RunOut:
+                Wickets++;
+                hudSymbol = "W";
+                Umpire3DSystem.Instance?.Signal("RUN OUT! (Law 38)", Color.red);
+                break;
+            case DeliveryResult.Wide:
+                Runs++;
+                Extras++;
+                legal = false;
+                hudSymbol = "Wd";
+                Umpire3DSystem.Instance?.Signal("WIDE BALL (Law 22)", Color.magenta);
+                break;
+            case DeliveryResult.NoBall:
+                Runs++;
+                Extras++;
+                legal = false;
+                hudSymbol = "Nb";
+                Umpire3DSystem.Instance?.Signal("NO BALL! (Law 21)\nFREE HIT", Color.red);
+                break;
+            case DeliveryResult.Dot:
+                hudSymbol = ".";
+                Umpire3DSystem.Instance?.Signal("DOT BALL", Color.white, 1.5f);
+                break;
+            case DeliveryResult.Runs:
+                hudSymbol = Mathf.Max(calledRuns, runs).ToString();
+                Umpire3DSystem.Instance?.Signal($"{hudSymbol} RUNS", Color.green, 2.0f);
+                break;
+        }
+
+        if (CricketBroadcastHUD.Instance != null)
+        {
+            CricketBroadcastHUD.Instance.RecordBallInOver(hudSymbol);
+            CricketBroadcastHUD.Instance.UpdateScore(Runs, Wickets, LegalBalls, oversPerInnings, Runs, LegalBalls, "Fast Bowler", 138.5f);
         }
 
         if (legal)
@@ -375,8 +469,11 @@ public class CricketMatchManager : MonoBehaviour
                 OverManager.Instance.RecordBall();
 
             // Batters change strike at the end of every completed over.
-            if (LegalBalls > 0 && LegalBalls % 6 == 0 && battingRuns != null)
-                battingRuns.SwapStrike();
+            if (LegalBalls > 0 && LegalBalls % 6 == 0)
+            {
+                if (battingRuns != null) battingRuns.SwapStrike();
+                CricketBroadcastHUD.Instance?.ClearOverTimeline();
+            }
         }
 
         if (inningsEnded)

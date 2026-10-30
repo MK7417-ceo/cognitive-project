@@ -38,6 +38,8 @@ public class BallHitPhysics : MonoBehaviour
     const float BatContactCooldown = 0.25f; // one contact = one shot, not many
     bool outcomeRecorded;
     bool adjudicatedWide;
+    bool touchedBat;
+    Vector3 pitchPoint;
 
     public BowlingManager DeliveringBowler { get; set; }
 
@@ -109,6 +111,8 @@ public class BallHitPhysics : MonoBehaviour
                 if (cp.normal.y > 0.5f)
                 {
                     hasPitched = true;
+                    pitchPoint = cp.point;
+                    CricketAudioSystem.Instance?.PlayPitchBounce(cp.point);
                     ApplyPitchBehaviour();
                     break;
                 }
@@ -123,6 +127,27 @@ public class BallHitPhysics : MonoBehaviour
             {
                 OnBowled();
                 return;
+            }
+        }
+
+        // LBW check (MCC Law 36): strikes batter pad/body without hitting bat
+        if (State == BallState.Flying && !touchedBat && collision.contactCount > 0)
+        {
+            var batsman = collision.gameObject.GetComponentInParent<PlayerMovement>();
+            if (batsman != null && hasPitched)
+            {
+                var cp = collision.GetContact(0);
+                var match = CricketMatchManager.Instance;
+                Vector3 stumpPos = match != null && match.Stumps != null ? match.Stumps.transform.position : batsman.transform.position + Vector3.back * 1.2f;
+                var lbw = MCCLawsManager.Instance != null ? MCCLawsManager.Instance.EvaluateLBW(pitchPoint, cp.point, rb.linearVelocity, stumpPos, false) : default;
+                if (lbw.isOut)
+                {
+                    CricketBroadcastHUD.Instance?.ShowHawkEyeLBW(lbw);
+                    State = BallState.Dead;
+                    Resolve(CricketMatchManager.DeliveryResult.Wicket);
+                    CricketAudioSystem.Instance?.PlayCrowdCheer(0.9f);
+                    return;
+                }
             }
         }
 
@@ -238,6 +263,7 @@ public class BallHitPhysics : MonoBehaviour
 
         var stumps = FindAnyObjectByType<StumpsPhysics>();
         if (stumps != null) stumps.KnockDown(incoming);
+        PhysicalStumps.StrikerWickets?.BreakWicket(transform.position, incoming, false);
 
         // Deflect back off the stumps with a pop-up, like a real bowled ball.
         Vector3 back = -incoming;
@@ -320,6 +346,10 @@ public class BallHitPhysics : MonoBehaviour
         // Spin from the bat's rotation + a little loft spin, like a real shot.
         rb.angularVelocity = tracker.GetAngularVelocity() * 0.5f
             + Vector3.Cross(exit.normalized, Vector3.up) * exitSpeed * 0.2f;
+
+        touchedBat = true;
+        if (sweetDist < 0.18f) CricketAudioSystem.Instance?.PlayBatCrack(contactPoint);
+        else CricketAudioSystem.Instance?.PlayEdgeSnick(contactPoint);
 
         State = BallState.Hit;
         bounces = 0;
@@ -454,6 +484,7 @@ public class BallHitPhysics : MonoBehaviour
                     State = BallState.Dead;
                     Resolve(six ? CricketMatchManager.DeliveryResult.BoundarySix : CricketMatchManager.DeliveryResult.BoundaryFour);
                     m.ShowMessage(six ? "SIX!" : "FOUR!", Color.yellow, 3f);
+                    CricketAudioSystem.Instance?.PlayCrowdCheer(six ? 1.0f : 0.8f);
                     Debug.Log($"BallHitPhysics: {(six ? "SIX" : "FOUR")} (bounces={bounces})");
 
                     // A boundary ends the ball's playable life. Remove it now
