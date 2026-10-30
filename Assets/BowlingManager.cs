@@ -69,6 +69,8 @@ public class BowlingManager : MonoBehaviour
     Vector3 runUpStartPos;
     Quaternion runUpStartRot;
     bool waitingForNextBall = false;
+    bool ballReleasedThisDelivery = false;
+    Coroutine releaseRoutine;
 
     void Start()
     {
@@ -143,7 +145,38 @@ public class BowlingManager : MonoBehaviour
 
     void ApplyBowlerType()
     {
+        ballReleasedThisDelivery = false;
         ConfigureBowlerType(true);
+
+        if (releaseRoutine != null) StopCoroutine(releaseRoutine);
+        releaseRoutine = StartCoroutine(GuaranteedBallReleaseRoutine());
+    }
+
+    IEnumerator GuaranteedBallReleaseRoutine()
+    {
+        // Wait ~0.65s for the bowler's arm swing in the animation.
+        // If the animation event drops or lags, guarantee the ball is released!
+        yield return new WaitForSeconds(0.65f);
+        if (!ballReleasedThisDelivery && !waitingForNextBall)
+        {
+            OnBallRelease();
+        }
+    }
+
+    float GetBowlingTypeBlendValue(BowlerType type)
+    {
+        switch (type)
+        {
+            case BowlerType.LeftArmFast: return 1f;
+            case BowlerType.LeftArmMediumFast: return 2f;
+            case BowlerType.LeftArmOrthodoxSpin: return 3f;
+            case BowlerType.LeftArmWristSpin: return 4f;
+            case BowlerType.RightArmFast: return 5f;
+            case BowlerType.RightArmMediumFast: return 6f;
+            case BowlerType.RightArmOffSpin: return 7f;
+            case BowlerType.RightArmLegSpin: return 8f;
+            default: return 5f;
+        }
     }
 
     void ConfigureBowlerType(bool playBowlingAnimation)
@@ -168,6 +201,11 @@ public class BowlingManager : MonoBehaviour
         // HAND SPAWN
         activeSpawn = isLeftArm ? leftHandSpawn : rightHandSpawn;
 
+        if (animator != null)
+        {
+            animator.SetFloat("BowlingType", GetBowlingTypeBlendValue(currentBowler));
+        }
+
         // ONLY ONE ANIMATOR TRIGGER
         if (playBowlingAnimation && animator != null)
         {
@@ -188,20 +226,25 @@ public class BowlingManager : MonoBehaviour
         return variations[idx];
     }
 
-    // ANIMATION EVENT
+    // ANIMATION EVENT (Also called by GuaranteedBallReleaseRoutine)
     public void OnBallRelease()
     {
+        if (ballReleasedThisDelivery) return;
+        ballReleasedThisDelivery = true;
+
+        if (releaseRoutine != null)
+        {
+            StopCoroutine(releaseRoutine);
+            releaseRoutine = null;
+        }
+
         // A delivery animation may already be playing when the innings ends.
-        // Do not emit a ball from its late animation event.
         if (CricketMatchManager.Instance != null && CricketMatchManager.Instance.InningsComplete)
             return;
 
-        // Ignore a release event from an animation that fired before the
-        // bowler reached the crease. RunUpReachedCrease starts a fresh bowl.
         var runUp = GetComponent<RunUpController>();
         if (runUp != null && runUp.isRunning) return;
 
-        // Animation events can fire more than once while a delivery cycle is active.
         if (waitingForNextBall) return;
 
         // Another bowler or a leftover ball already owns the field.
@@ -380,6 +423,7 @@ public class BowlingManager : MonoBehaviour
         if (!inningsComplete)
         {
             // Walk back: return to the run-up start like a real bowler turning around.
+            ballReleasedThisDelivery = false;
             var runUp = GetComponent<RunUpController>();
             if (runUp != null)
                 runUp.BeginRunUp();

@@ -14,11 +14,19 @@ public static class HumanCricketActor
         GameObject actor = Object.Instantiate(template.gameObject, position, rotation);
         actor.name = actorName;
 
-        // Keep the imported humanoid and its idle animator, but disable the
-        // bowling/gameplay scripts and physics from the source bowler.
+        // Remove BowlingManager, RunUpController, and BallThrower from fielders/umpires.
+        // This ensures they are NEVER treated as bowlers by OverManager and NEVER play bowling actions!
+        foreach (var bm in actor.GetComponentsInChildren<BowlingManager>(true))
+            Object.DestroyImmediate(bm);
+        foreach (var rc in actor.GetComponentsInChildren<RunUpController>(true))
+            Object.DestroyImmediate(rc);
+        foreach (var bt in actor.GetComponentsInChildren<BallThrower>(true))
+            Object.DestroyImmediate(bt);
+
         foreach (MonoBehaviour script in actor.GetComponentsInChildren<MonoBehaviour>(true))
         {
-            if (script != null) script.enabled = false;
+            if (script != null && !(script is DynamicFielder) && !(script is WicketKeeper) && !(script is Umpire3DSystem))
+                script.enabled = false;
         }
 
         foreach (Collider collider in actor.GetComponentsInChildren<Collider>(true))
@@ -45,6 +53,9 @@ public static class HumanCricketActor
         {
             if (animator == null) continue;
             animator.applyRootMotion = false;
+            animator.ResetTrigger("Bowl");
+            animator.SetFloat("BowlingType", 0f);
+            animator.Play("StandIdle", 0, Random.Range(0f, 1f));
             animator.enabled = true;
         }
 

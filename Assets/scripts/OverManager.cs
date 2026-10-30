@@ -24,16 +24,25 @@ public class OverManager : MonoBehaviour
         }
         Instance = this;
 
-        // Auto-find all bowlers in scene if unassigned or broken
+        // Auto-find all REAL bowlers in scene (ignoring fielders / umpires)
         if (bowlers == null || bowlers.Length == 0)
         {
+            var realBowlers = new List<GameObject>();
             var allManagers = FindObjectsByType<BowlingManager>(FindObjectsInactive.Include);
-            if (allManagers != null && allManagers.Length > 0)
+            if (allManagers != null)
             {
-                bowlers = new GameObject[allManagers.Length];
-                for (int i = 0; i < allManagers.Length; i++)
-                    bowlers[i] = allManagers[i].gameObject;
+                foreach (var bm in allManagers)
+                {
+                    if (bm == null) continue;
+                    string n = bm.gameObject.name;
+                    if (!n.StartsWith("Fielder") && !n.StartsWith("Umpire") && !n.StartsWith("WicketKeeper"))
+                    {
+                        realBowlers.Add(bm.gameObject);
+                    }
+                }
             }
+            if (realBowlers.Count > 0)
+                bowlers = realBowlers.ToArray();
         }
 
         // Disable all duplicate bowlers on Awake immediately, then activate only one.
