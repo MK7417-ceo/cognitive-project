@@ -32,7 +32,32 @@ public class PhysicalStumps : MonoBehaviour
 
     public static PhysicalStumps Build(Vector3 position, Vector3 pitchFacingDir, bool isStrikerEnd = true)
     {
-        var go = new GameObject(isStrikerEnd ? "PhysicalStumps_Striker" : "PhysicalStumps_NonStriker");
+        // 1. Clean up existing physical wickets if re-spawning
+        string targetName = isStrikerEnd ? "PhysicalStumps_Striker" : "PhysicalStumps_NonStriker";
+        var existing = GameObject.Find(targetName);
+        if (existing != null) Destroy(existing);
+
+        // 2. Prevent duplicate wickets: Hide the stadium's built-in static non-physical wicket
+        if (isStrikerEnd)
+        {
+            var staticStumps = GameObject.Find("stumps batsman side");
+            if (staticStumps != null)
+            {
+                // Align physical stumps with the exact stadium crease location
+                position = staticStumps.transform.position;
+                foreach (var r in staticStumps.GetComponentsInChildren<Renderer>(true))
+                    r.enabled = false;
+            }
+
+            var staticBails = GameObject.Find("bails");
+            if (staticBails != null)
+            {
+                foreach (var r in staticBails.GetComponentsInChildren<Renderer>(true))
+                    r.enabled = false;
+            }
+        }
+
+        var go = new GameObject(targetName);
         go.transform.position = position;
         go.transform.rotation = Quaternion.LookRotation(pitchFacingDir, Vector3.up);
 
@@ -234,3 +259,4 @@ public class StumpHitDetector : MonoBehaviour
         }
     }
 }
+

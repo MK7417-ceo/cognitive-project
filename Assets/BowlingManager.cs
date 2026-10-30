@@ -107,11 +107,37 @@ public class BowlingManager : MonoBehaviour
         if (runUp != null)
         {
             runUp.RunUpReachedCrease += ApplyBowlerType;
-            if (!runUp.isRunning) ApplyBowlerType();
+            runUp.BeginRunUp();
         }
         else
         {
             ApplyBowlerType();
+        }
+    }
+
+    void Update()
+    {
+        // Allow player to manually trigger bowl anytime using SPACEBAR or B
+        if (UnityEngine.InputSystem.Keyboard.current != null)
+        {
+            if (UnityEngine.InputSystem.Keyboard.current.spaceKey.wasPressedThisFrame ||
+                UnityEngine.InputSystem.Keyboard.current.bKey.wasPressedThisFrame)
+            {
+                if (waitingForNextBall)
+                {
+                    StopAllCoroutines();
+                    waitingForNextBall = false;
+                }
+                if (BallThrower.ActiveMatchBall != null)
+                {
+                    var stuck = BallThrower.ActiveMatchBall;
+                    BallThrower.ReleaseMatchBall(stuck);
+                    Destroy(stuck);
+                }
+                var runUp = GetComponent<RunUpController>();
+                if (runUp != null) runUp.BeginRunUp();
+                else ApplyBowlerType();
+            }
         }
     }
 
@@ -178,12 +204,22 @@ public class BowlingManager : MonoBehaviour
         // Animation events can fire more than once while a delivery cycle is active.
         if (waitingForNextBall) return;
 
-        // Another bowler or a leftover ball already owns the field. Queue the
-        // normal delivery cycle instead of creating a second live ball.
+        // Another bowler or a leftover ball already owns the field.
+        // Force-clear any dead or stale ball so bowler is never stuck.
         if (BallThrower.ActiveMatchBall != null)
         {
-            StartCoroutine(NextBallRoutine());
-            return;
+            var oldBall = BallThrower.ActiveMatchBall;
+            var oldPhysics = oldBall.GetComponent<BallHitPhysics>();
+            if (oldPhysics != null && (oldPhysics.State == BallHitPhysics.BallState.Dead || !oldBall.activeInHierarchy))
+            {
+                BallThrower.ReleaseMatchBall(oldBall);
+                Destroy(oldBall);
+            }
+            else
+            {
+                StartCoroutine(NextBallRoutine());
+                return;
+            }
         }
 
         if (ballPrefab == null)
@@ -324,20 +360,19 @@ public class BowlingManager : MonoBehaviour
         // is what made a hit ball vanish between the bat and the boundary.
         // Safety timeout (30 s) so a stuck ball can never freeze the match.
         float waited = 0f;
-        while (waited < 30f)
+        while (waited < 3.5f)
         {
-            if (BallThrower.ActiveMatchBall == null)
-            {
-                bool anyLive = false;
-                foreach (var hp in FindObjectsByType<BallHitPhysics>(FindObjectsInactive.Exclude))
-                {
-                    if (hp.State == BallHitPhysics.BallState.Flying) anyLive = true;
-                    else if (hp.State == BallHitPhysics.BallState.Hit && !hp.IsBoundaryResolved) anyLive = true;
-                }
-                if (!anyLive) break;
-            }
+            if (BallThrower.ActiveMatchBall == null) break;
             yield return new WaitForSeconds(0.25f);
             waited += 0.25f;
+        }
+
+        // Force cleanup any remaining ball so bowler never freezes
+        if (BallThrower.ActiveMatchBall != null)
+        {
+            var stuck = BallThrower.ActiveMatchBall;
+            BallThrower.ReleaseMatchBall(stuck);
+            Destroy(stuck);
         }
 
         bool inningsComplete = CricketMatchManager.Instance != null &&

@@ -92,7 +92,17 @@ public class CricketMatchManager : MonoBehaviour
 
         Vector3 batsmanPos = new Vector3(-13.3f, 0f, 2.1f);
         var batsman = FindAnyObjectByType<PlayerMovement>(FindObjectsInactive.Include);
-        if (batsman != null) batsmanPos = batsman.transform.position;
+        if (batsman != null)
+        {
+            batsman.transform.localScale = Vector3.one; // Standard human proportions (no giant batsman)
+            batsmanPos = batsman.transform.position;
+        }
+
+        // Standardize all bowlers to normal human scale (no miniature/tiny bowlers)
+        foreach (var b in FindObjectsByType<BowlingManager>(FindObjectsInactive.Include))
+        {
+            if (b != null) b.transform.localScale = Vector3.one;
+        }
 
         Vector3 pc = (bowlerPos + batsmanPos) * 0.5f;
         pc.y = 0f;

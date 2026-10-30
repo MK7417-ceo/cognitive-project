@@ -505,34 +505,29 @@ public class BallHitPhysics : MonoBehaviour
         if (State != BallState.Flying)
         {
             lifeTimer -= Time.deltaTime;
-            if (lifeTimer <= 0f) Destroy(gameObject);
+            if (lifeTimer <= 0f)
+            {
+                BallThrower.ReleaseMatchBall(gameObject);
+                Destroy(gameObject);
+            }
             return;
         }
 
-        // Phase 1: flying ball cleanup WITHOUT a fixed timer.
-        // A live ball is never deleted for being slow or old. Only a ball
-        // that has actually stopped, fallen off the world, or rolled far
-        // away is retired, so the bowler can bowl the next delivery.
-        // This, together with BallThrower no longer using Destroy(5 s),
-        // is the boundary-vanish fix.
-        if (rb != null && rb.linearVelocity.magnitude < 0.05f)
-        {
-            staleTimer += Time.deltaTime;
-            if (staleTimer > 3f)
-            {
-                State = BallState.Dead;
-                lifeTimer = 2f;
-            }
-        }
-        else
-        {
-            staleTimer = 0f;
-        }
+        // Delivery lifecycle for unhit balls:
+        // A live delivery that was left or missed by the batter
+        // settles cleanly as a Dot ball so the bowler can bowl the next ball.
+        staleTimer += Time.deltaTime;
+        bool stoppedMoving = rb != null && rb.linearVelocity.magnitude < 0.35f && staleTimer > 1.2f;
+        var matchInstance = CricketMatchManager.Instance;
+        bool passedWickets = matchInstance != null && matchInstance.Stumps != null && 
+            (transform.position.z > matchInstance.Stumps.transform.position.z + 1.2f || staleTimer > 3.5f);
 
-        if (transform.position.y < -2f)
+        if (stoppedMoving || passedWickets || transform.position.y < -2f)
         {
             State = BallState.Dead;
-            lifeTimer = 0.5f;
+            lifeTimer = 0.6f;
+            Resolve(CricketMatchManager.DeliveryResult.Dot);
+            BallThrower.ReleaseMatchBall(gameObject);
         }
     }
 
