@@ -2,28 +2,34 @@ using UnityEngine;
 using System;
 
 /// <summary>
-/// Moves the bowler from the run-up start to the crease.
-/// The delivery loop (gap between balls, teleport back, re-trigger) is owned
-/// by BowlingManager, which calls BeginRunUp() before every ball. This script
-/// no longer resets itself or talks to OverManager, so the two systems can't
-/// fight each other anymore.
+/// Moves the bowler smoothly from the run-up start to the crease.
+/// Runs in sync with the bowler's motion-capture running animation,
+/// arriving at the crease at the exact ball-release frame.
 /// </summary>
 public class RunUpController : MonoBehaviour
 {
     [Header("Run-up Settings")]
     public Transform creaseTarget;
     public float runSpeed = 2.5f;
-    public bool isRunning = true;
+    public bool isRunning = false;
 
     private Vector3 startPosition;
     private Quaternion startRotation;
     public event Action RunUpReachedCrease;
 
-    void Start()
+    void Awake()
     {
-        // Remember the run-up start (position + facing).
         startPosition = transform.position;
         startRotation = transform.rotation;
+    }
+
+    void Start()
+    {
+        if (startPosition == Vector3.zero && transform.position != Vector3.zero)
+        {
+            startPosition = transform.position;
+            startRotation = transform.rotation;
+        }
     }
 
     void Update()
@@ -33,17 +39,20 @@ public class RunUpController : MonoBehaviour
             Vector3 fixedTarget = new Vector3(creaseTarget.position.x, transform.position.y, creaseTarget.position.z);
             float distance = Vector3.Distance(transform.position, fixedTarget);
 
-            if (distance > 0.1f)
+            if (distance > 0.08f)
             {
-                // Always face the crease while running in.
-                transform.LookAt(fixedTarget);
+                // Always face the crease while running in
+                Vector3 lookDir = fixedTarget - transform.position;
+                lookDir.y = 0f;
+                if (lookDir.sqrMagnitude > 0.001f)
+                {
+                    transform.rotation = Quaternion.LookRotation(lookDir);
+                }
 
                 transform.position = Vector3.MoveTowards(transform.position, fixedTarget, runSpeed * Time.deltaTime);
             }
             else
             {
-                // Reached the crease: stop and wait. BowlingManager decides
-                // when the next ball starts (it calls BeginRunUp).
                 isRunning = false;
                 RunUpReachedCrease?.Invoke();
             }
@@ -51,13 +60,26 @@ public class RunUpController : MonoBehaviour
     }
 
     /// <summary>
-    /// Called by BowlingManager before every delivery: teleport back to the
-    /// run-up start and run in again, like a real bowler.
+    /// Teleport back to run-up mark and begin running to the crease, timed to arrive
+    /// precisely when the delivery animation reaches ball release.
     /// </summary>
-    public void BeginRunUp()
+    public void BeginRunUp(float targetDuration = 0f)
     {
         transform.position = startPosition;
         transform.rotation = startRotation;
+
+        if (creaseTarget != null && targetDuration > 0.1f)
+        {
+            Vector3 fixedTarget = new Vector3(creaseTarget.position.x, startPosition.y, creaseTarget.position.z);
+            float dist = Vector3.Distance(startPosition, fixedTarget);
+            runSpeed = dist / targetDuration;
+        }
+
         isRunning = true;
+    }
+
+    public void StopRunUp()
+    {
+        isRunning = false;
     }
 }
