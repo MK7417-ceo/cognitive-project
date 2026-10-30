@@ -263,7 +263,7 @@ public class BallHitPhysics : MonoBehaviour
 
         var stumps = FindAnyObjectByType<StumpsPhysics>();
         if (stumps != null) stumps.KnockDown(incoming);
-        PhysicalStumps.StrikerWickets?.BreakWicket(transform.position, incoming, false);
+        CricketAudioSystem.Instance?.PlayStumpsHit(transform.position);
 
         // Deflect back off the stumps with a pop-up, like a real bowled ball.
         Vector3 back = -incoming;

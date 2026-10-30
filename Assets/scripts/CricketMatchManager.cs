@@ -112,21 +112,43 @@ public class CricketMatchManager : MonoBehaviour
         if (humanTemplate == null)
             Debug.LogWarning("CricketMatchManager: no humanoid template found; match scoring and ball play will continue without generated keeper/fielders.");
 
-        var mainWicketTarget = GameObject.Find("StumpTarget");
-        if (mainWicketTarget == null)
+        // Find the authentic pitch wicket on the pitch turf
+        var pitchWicketObj = GameObject.Find("stumps batsman side") ?? GameObject.Find("StumpTarget");
+        if (pitchWicketObj == null)
         {
-            Debug.LogError("CricketMatchManager: main yellow wicket target 'StumpTarget' is missing.");
+            Debug.LogError("CricketMatchManager: pitch wicket is missing.");
             StartCoroutine(WatchForBalls());
             return;
         }
 
-        // Each system below is independent: if one fails, the rest must
-        // still run. Never let one exception kill the whole match.
+        Vector3 pitchWicketPos = pitchWicketObj.transform.position;
+
+        // Clean up any extra/duplicate wickets and extra lines (strictly keep only the pitch wicket)
+        var extraStriker = GameObject.Find("PhysicalStumps_Striker");
+        if (extraStriker != null) Destroy(extraStriker);
+        var extraNonStriker = GameObject.Find("PhysicalStumps_NonStriker");
+        if (extraNonStriker != null) Destroy(extraNonStriker);
+        var extraCreases = GameObject.Find("MCC_Crease_Markings");
+        if (extraCreases != null) Destroy(extraCreases);
+
+        // Ensure real pitch wicket & bails are fully visible and active
+        var pitchStumps = GameObject.Find("stumps batsman side");
+        if (pitchStumps != null)
+        {
+            foreach (var r in pitchStumps.GetComponentsInChildren<Renderer>(true))
+                r.enabled = true;
+        }
+        var pitchBails = GameObject.Find("bails");
+        if (pitchBails != null)
+        {
+            foreach (var r in pitchBails.GetComponentsInChildren<Renderer>(true))
+                r.enabled = true;
+        }
+
+        // Attach hit detection trigger directly to the real pitch wicket
         try
         {
-            // Use the yellow V-shaped scene wicket instead of creating a
-            // second white set beside the batsman.
-            Stumps = StumpsPhysics.Build(mainWicketTarget.transform.position, bowlerPos);
+            Stumps = StumpsPhysics.Build(pitchWicketPos, bowlerPos);
         }
         catch (System.Exception e)
         {
@@ -203,36 +225,19 @@ public class CricketMatchManager : MonoBehaviour
             Debug.LogError($"CricketMatchManager: batting-run setup failed: {e.Message}");
         }
 
-        try
-        {
-            // Pitch & Crease Visualizer (MCC Law 6 & 7)
-            PitchCreaseVisualizer.CreateCreases(mainWicketTarget.transform.position, bowlerPos);
-        }
-        catch (System.Exception e)
-        {
-            Debug.LogError($"CricketMatchManager: pitch crease setup failed: {e.Message}");
-        }
+        // Clean up any extra / duplicate wickets from previous runs
+        var lingeringStriker = GameObject.Find("PhysicalStumps_Striker");
+        if (lingeringStriker != null) Destroy(lingeringStriker);
+        var lingeringNonStriker = GameObject.Find("PhysicalStumps_NonStriker");
+        if (lingeringNonStriker != null) Destroy(lingeringNonStriker);
+        var lingeringCreases = GameObject.Find("MCC_Crease_Markings");
+        if (lingeringCreases != null) Destroy(lingeringCreases);
 
         try
         {
-            // Physical Stumps with Bails (MCC Law 8 & 29)
-            Vector3 awayDir = mainWicketTarget.transform.position - bowlerPos;
-            awayDir.y = 0f;
-            if (awayDir.sqrMagnitude < 0.01f) awayDir = Vector3.forward;
-            awayDir.Normalize();
-            PhysicalStumps.Build(mainWicketTarget.transform.position, awayDir, true);
-            PhysicalStumps.Build(bowlerPos, -awayDir, false);
-        }
-        catch (System.Exception e)
-        {
-            Debug.LogError($"CricketMatchManager: physical stumps build failed: {e.Message}");
-        }
-
-        try
-        {
-            // 3D Umpires (MCC Law 2 & 2.13)
-            if (humanTemplate != null)
-                Umpire3DSystem.Build(bowlerPos, mainWicketTarget.transform.position, humanTemplate);
+            // 3D Umpires (MCC Law 2 & 2.13) positioned relative to the real pitch wicket
+            if (humanTemplate != null && Stumps != null)
+                Umpire3DSystem.Build(bowlerPos, Stumps.transform.position, humanTemplate);
         }
         catch (System.Exception e)
         {
