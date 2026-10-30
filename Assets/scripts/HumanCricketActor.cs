@@ -1,4 +1,5 @@
 using UnityEngine;
+using System.Collections.Generic;
 
 /// <summary>Creates a stationary human visual from the scene's humanoid bowler.</summary>
 public static class HumanCricketActor
@@ -48,22 +49,50 @@ public static class HumanCricketActor
         foreach (AudioListener listener in actor.GetComponentsInChildren<AudioListener>(true))
             if (listener != null) listener.enabled = false;
 
+        actor.SetActive(true);
+
         Animator[] animators = actor.GetComponentsInChildren<Animator>(true);
         foreach (Animator animator in animators)
         {
             if (animator == null) continue;
             animator.applyRootMotion = false;
-            animator.ResetTrigger("Bowl");
-            animator.SetFloat("BowlingType", 0f);
+
+            // Permanently lock fielder/umpire to StandIdle animation
+            if (animator.runtimeAnimatorController != null)
+            {
+                var overrideCtrl = new AnimatorOverrideController(animator.runtimeAnimatorController);
+                AnimationClip standIdleClip = null;
+                foreach (var clip in overrideCtrl.animationClips)
+                {
+                    if (clip != null && clip.name.Contains("Idle"))
+                    {
+                        standIdleClip = clip;
+                        break;
+                    }
+                }
+                if (standIdleClip == null && overrideCtrl.animationClips.Length > 0)
+                {
+                    standIdleClip = overrideCtrl.animationClips[0];
+                }
+
+                if (standIdleClip != null)
+                {
+                    var overrides = new List<KeyValuePair<AnimationClip, AnimationClip>>();
+                    foreach (var clip in overrideCtrl.animationClips)
+                    {
+                        if (clip != null)
+                            overrides.Add(new KeyValuePair<AnimationClip, AnimationClip>(clip, standIdleClip));
+                    }
+                    overrideCtrl.ApplyOverrides(overrides);
+                    animator.runtimeAnimatorController = overrideCtrl;
+                }
+            }
+
+            animator.Rebind();
             animator.Play("StandIdle", 0, Random.Range(0f, 1f));
             animator.enabled = true;
         }
 
-        // OverManager may have deactivated the source bowler while selecting
-        // the active bowler. Activate the visual clone only after its gameplay
-        // scripts and physics have been disabled.
-        actor.SetActive(true);
         return actor;
     }
-
 }
