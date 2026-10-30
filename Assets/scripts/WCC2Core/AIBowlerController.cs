@@ -39,22 +39,50 @@ namespace WCC2.Core
         {
             OnDeliveryInitiated?.Invoke();
 
-            // 1. Evaluate strategic delivery parameters
+            // 1. If BowlingManager is attached on this bowler, coordinate directly with it
+            var bm = GetComponent<BowlingManager>();
+            if (bm != null)
+            {
+                bm.StartDelivery();
+                yield break;
+            }
+
+            // 2. Standalone AIBowler delivery
             DeliveryCategory chosenCategory = SelectStrategicDelivery();
             Vector3 targetPitchPoint = ComputeTargetPitchPoint(chosenCategory);
             float targetSpeed = SelectDeliveryPace(chosenCategory);
 
-            // 2. Play bowling run-up and delivery animation
+            float strideDelay = (style == BowlerStyle.RightArmFast || style == BowlerStyle.LeftArmFast) ? 2.5f : 1.8f;
+
+            var runUp = GetComponent<RunUpController>();
+            if (runUp != null)
+            {
+                runUp.BeginRunUp(strideDelay);
+            }
+
+            // Play bowling run-up and delivery animation
             if (bowlerAnimator != null)
             {
+                bowlerAnimator.ResetTrigger("Bowl");
                 bowlerAnimator.SetTrigger("Bowl");
             }
 
-            // Approximate animation stride delay until hand reaches release apex
-            float strideDelay = (style == BowlerStyle.RightArmFast || style == BowlerStyle.LeftArmFast) ? 2.5f : 1.8f;
             yield return new WaitForSeconds(strideDelay);
 
             // 3. Launch ball with calculated physics
+            if (ballInstance == null)
+            {
+                var existing = BallThrower.ActiveMatchBall;
+                if (existing != null) ballInstance = existing.GetComponent<BallController>();
+                if (ballInstance == null)
+                {
+                    var sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                    sphere.name = "WCC2_MatchBall";
+                    sphere.transform.localScale = Vector3.one * 0.12f;
+                    ballInstance = sphere.AddComponent<BallController>();
+                }
+            }
+
             if (ballInstance != null)
             {
                 Vector3 releasePos = handReleaseTransform != null ? handReleaseTransform.position : transform.position + Vector3.up * 2.1f;

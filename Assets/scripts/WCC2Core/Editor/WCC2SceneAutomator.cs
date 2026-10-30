@@ -12,6 +12,8 @@ namespace WCC2.Core.Editor
         {
             Debug.Log("[WCC2 Automator] Starting WCC2 Hierarchy Setup in Scene...");
 
+            var scene = EditorSceneManager.OpenScene("Assets/Scenes/SampleScene.unity", OpenSceneMode.Single);
+
             // 1. Create or Find WCC2_MatchManager
             GameObject matchManagerGo = GameObject.Find("WCC2_MatchManager");
             if (matchManagerGo == null)
@@ -94,7 +96,8 @@ namespace WCC2.Core.Editor
             matchSO.FindProperty("fieldManager").objectReferenceValue = fieldManager;
             matchSO.ApplyModifiedProperties();
 
-            EditorSceneManager.MarkSceneDirty(matchManagerGo.scene);
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene);
             Debug.Log("[WCC2 Automator] SUCCESS! WCC2_MatchManager hierarchy created, linked, and saved.");
         }
 
@@ -112,18 +115,40 @@ namespace WCC2.Core.Editor
 
         private static GameObject FindBatsman()
         {
-            var pm = Object.FindAnyObjectByType<PlayerMovement>();
-            if (pm != null) return pm.gameObject;
-            return GameObject.Find("batsman") ?? GameObject.Find("Virat Kohli");
+            var striker = GameObject.Find("batsman") ?? GameObject.Find("Virat Kohli");
+            if (striker != null) return striker;
+
+            var pms = Object.FindObjectsByType<PlayerMovement>(FindObjectsInactive.Exclude);
+            foreach (var p in pms)
+            {
+                if (p != null && p.gameObject.name != "NonStrikerBatter" && !p.gameObject.name.Contains("NonStriker"))
+                    return p.gameObject;
+            }
+            return null;
         }
 
         private static GameObject FindBowler()
         {
-            var bm = Object.FindAnyObjectByType<BowlingManager>();
-            if (bm != null && !bm.name.StartsWith("Fielder") && !bm.name.StartsWith("Umpire"))
-                return bm.gameObject;
-            return GameObject.Find("Right arm fast bowler") ?? GameObject.Find("CricketBowlerModel");
+            var activeBms = Object.FindObjectsByType<BowlingManager>(FindObjectsInactive.Exclude);
+            foreach (var bm in activeBms)
+            {
+                if (bm != null && !bm.name.StartsWith("Fielder") && !bm.name.StartsWith("Umpire") && !bm.name.StartsWith("WicketKeeper"))
+                    return bm.gameObject;
+            }
+
+            var allBms = Object.FindObjectsByType<BowlingManager>(FindObjectsInactive.Include);
+            foreach (var bm in allBms)
+            {
+                if (bm != null && !bm.name.StartsWith("Fielder") && !bm.name.StartsWith("Umpire") && !bm.name.StartsWith("WicketKeeper"))
+                {
+                    bm.gameObject.SetActive(true);
+                    return bm.gameObject;
+                }
+            }
+
+            return GameObject.Find("Right arm fast bowler") ?? GameObject.Find("CricketBowlerModel") ?? GameObject.Find("Bowler");
         }
     }
 }
 #endif
+

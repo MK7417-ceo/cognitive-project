@@ -113,6 +113,13 @@ namespace WCC2.Core
             matchController.OnBroadcastBanner += HandleBroadcastBanner;
 
             Debug.Log("[WCC2 Bootstrapper] WCC2_MatchManager fully linked and operational!");
+
+            // 6. Initiate first delivery sequence
+            yield return new WaitForSeconds(0.5f);
+            if (matchController != null)
+            {
+                matchController.PrepareNextDelivery();
+            }
         }
 
         private void Update()
@@ -166,19 +173,44 @@ namespace WCC2.Core
 
         private GameObject FindBatsmanGameObject()
         {
-            var pm = FindAnyObjectByType<PlayerMovement>();
-            if (pm != null) return pm.gameObject;
+            var striker = GameObject.Find("batsman") ?? GameObject.Find("Virat Kohli");
+            if (striker != null) return striker;
 
-            return GameObject.Find("batsman") ?? GameObject.Find("Virat Kohli");
+            var pms = FindObjectsByType<PlayerMovement>(FindObjectsInactive.Exclude);
+            foreach (var p in pms)
+            {
+                if (p != null && p.gameObject.name != "NonStrikerBatter" && !p.gameObject.name.Contains("NonStriker"))
+                {
+                    return p.gameObject;
+                }
+            }
+            return null;
         }
 
         private GameObject FindActiveBowlerGameObject()
         {
-            var bm = FindAnyObjectByType<BowlingManager>();
-            if (bm != null && !bm.name.StartsWith("Fielder") && !bm.name.StartsWith("Umpire"))
-                return bm.gameObject;
+            // First check currently active bowler in hierarchy
+            var activeBms = FindObjectsByType<BowlingManager>(FindObjectsInactive.Exclude);
+            foreach (var bm in activeBms)
+            {
+                if (bm != null && !bm.name.StartsWith("Fielder") && !bm.name.StartsWith("Umpire") && !bm.name.StartsWith("WicketKeeper"))
+                    return bm.gameObject;
+            }
 
-            return GameObject.Find("Right arm fast bowler") ?? GameObject.Find("CricketBowlerModel");
+            // Fallback: look through all bowlers and enable the first authentic bowler
+            var allBms = FindObjectsByType<BowlingManager>(FindObjectsInactive.Include);
+            foreach (var bm in allBms)
+            {
+                if (bm != null && !bm.name.StartsWith("Fielder") && !bm.name.StartsWith("Umpire") && !bm.name.StartsWith("WicketKeeper"))
+                {
+                    bm.gameObject.SetActive(true);
+                    return bm.gameObject;
+                }
+            }
+
+            var go = GameObject.Find("Right arm fast bowler") ?? GameObject.Find("CricketBowlerModel") ?? GameObject.Find("Bowler");
+            if (go != null) go.SetActive(true);
+            return go;
         }
 
         private Transform FindBatImpactTransform(GameObject batsman)
@@ -200,3 +232,4 @@ namespace WCC2.Core
         }
     }
 }
+

@@ -105,6 +105,7 @@ namespace WCC2.Core
 
         private void HandleMobileInput()
         {
+            // Touch Swipe (Mobile)
             if (Input.touchCount > 0)
             {
                 Touch touch = Input.GetTouch(0);
@@ -125,26 +126,44 @@ namespace WCC2.Core
                     }
                 }
             }
+            // Mouse Drag Swipe (Unity Editor / PC Play Mode)
+            else
+            {
+                if (Input.GetMouseButtonDown(0))
+                {
+                    touchStartPos = Input.mousePosition;
+                    isTrackingTouch = true;
+                }
+                else if (Input.GetMouseButtonUp(0) && isTrackingTouch)
+                {
+                    isTrackingTouch = false;
+                    Vector2 swipeDelta = (Vector2)Input.mousePosition - touchStartPos;
+                    if (swipeDelta.magnitude >= minSwipeDistancePixels)
+                    {
+                        ExecuteSwipeShot(swipeDelta.normalized);
+                    }
+                }
+            }
         }
 
         private void HandleKeyboardDebugInput()
         {
-            // Debug PC Hotkeys for immediate testing in Unity Editor
-            if (Input.GetKeyDown(KeyCode.UpArrow))
-                ExecuteSwipeShot(Vector2.up);
-            else if (Input.GetKeyDown(KeyCode.RightArrow))
-                ExecuteSwipeShot(new Vector2(0.8f, 0.6f));
-            else if (Input.GetKeyDown(KeyCode.LeftArrow))
-                ExecuteSwipeShot(new Vector2(-0.8f, 0.6f));
-            else if (Input.GetKeyDown(KeyCode.DownArrow))
-                ExecuteSwipeShot(Vector2.down);
+            // Arrow Keys or WASD for quick stroke execution in Unity Editor
+            if (Input.GetKeyDown(KeyCode.UpArrow) || Input.GetKeyDown(KeyCode.W))
+                ExecuteSwipeShot(Vector2.up); // Straight Drive
+            else if (Input.GetKeyDown(KeyCode.RightArrow) || Input.GetKeyDown(KeyCode.D))
+                ExecuteSwipeShot(new Vector2(0.8f, 0.6f)); // Cover Drive
+            else if (Input.GetKeyDown(KeyCode.LeftArrow) || Input.GetKeyDown(KeyCode.A))
+                ExecuteSwipeShot(new Vector2(-0.8f, 0.6f)); // On Drive / Pull
+            else if (Input.GetKeyDown(KeyCode.DownArrow) || Input.GetKeyDown(KeyCode.S))
+                ExecuteSwipeShot(Vector2.down); // Defensive / Backfoot Cut
 
-            // Toggle Lofted / Grounded via L key
-            if (Input.GetKeyDown(KeyCode.L))
+            // Toggle Lofted / Grounded via L key or Spacebar
+            if (Input.GetKeyDown(KeyCode.L) || Input.GetKeyDown(KeyCode.Space))
                 ToggleElevation();
 
-            // Toggle Front / Back Foot via F key
-            if (Input.GetKeyDown(KeyCode.F))
+            // Toggle Front / Back Foot via F key or LeftShift
+            if (Input.GetKeyDown(KeyCode.F) || Input.GetKeyDown(KeyCode.LeftShift))
                 ToggleFootwork();
         }
 
@@ -235,14 +254,22 @@ namespace WCC2.Core
             Vector3 ballPos = ball.transform.position;
             Vector3 ballVel = ball.Velocity;
 
-            // Distance along the pitch axis to the contact crease
-            float distanceZ = ballPos.z - impactOrigin.z;
-            float approachSpeed = Mathf.Abs(ballVel.z);
+            // 3D vector from ball to bat impact zone
+            Vector3 toImpact = impactOrigin - ballPos;
+            float dist = toImpact.magnitude;
+            float approachSpeed = Vector3.Dot(ballVel, toImpact.normalized);
 
-            if (approachSpeed < 1.0f) approachSpeed = 25f;
+            if (approachSpeed < 1.0f) approachSpeed = ballVel.magnitude;
+            if (approachSpeed < 1.0f) approachSpeed = 28f;
 
             // Time in milliseconds until ball reaches ideal bat apex point
-            float timeToArrivalMs = (distanceZ / approachSpeed) * 1000f;
+            float timeToArrivalMs = (dist / approachSpeed) * 1000f;
+
+            // If ball has already flown past the batsman, timing offset is negative (late)
+            if (Vector3.Dot(ballVel, toImpact) < 0f)
+            {
+                timeToArrivalMs = -timeToArrivalMs;
+            }
 
             // Ideal impact happens when timeToArrivalMs is close to zero
             float offsetMs = timeToArrivalMs;
@@ -330,40 +357,52 @@ namespace WCC2.Core
 
         private Vector3 GetShotBaseDirection(CricketShot shot)
         {
+            Vector3 fwd = transform.forward;
+            var bowlerStump = GameObject.Find("Stumps baller side") ?? GameObject.Find("CreaseTarget") ?? GameObject.Find("Bowler");
+            if (bowlerStump != null)
+            {
+                fwd = bowlerStump.transform.position - transform.position;
+                fwd.y = 0f;
+                if (fwd.sqrMagnitude > 0.01f) fwd.Normalize();
+            }
+
+            Vector3 off = Vector3.Cross(Vector3.up, fwd).normalized;
+            Vector3 leg = -off;
+
             switch (shot)
             {
                 case CricketShot.StraightDrive:
-                    return Vector3.forward;
+                    return fwd;
 
                 case CricketShot.CoverDrive:
-                    return (Vector3.forward + Vector3.right * 0.85f).normalized;
+                    return (fwd + off * 0.85f).normalized;
 
                 case CricketShot.SquareCut:
-                    return Vector3.right;
+                    return off;
 
                 case CricketShot.LateCut:
-                    return (Vector3.back * 0.4f + Vector3.right).normalized;
+                    return (-fwd * 0.4f + off).normalized;
 
                 case CricketShot.OnDrive:
-                    return (Vector3.forward + Vector3.left * 0.45f).normalized;
+                    return (fwd + leg * 0.45f).normalized;
 
                 case CricketShot.PullShot:
-                    return (Vector3.forward * 0.3f + Vector3.left).normalized;
+                    return (fwd * 0.3f + leg).normalized;
 
                 case CricketShot.HookShot:
-                    return (Vector3.back * 0.3f + Vector3.left).normalized;
+                    return (-fwd * 0.3f + leg).normalized;
 
                 case CricketShot.LegGlance:
-                    return (Vector3.back * 0.7f + Vector3.left * 0.7f).normalized;
+                    return (-fwd * 0.7f + leg * 0.7f).normalized;
 
                 case CricketShot.HelicopterShot:
-                    return (Vector3.forward + Vector3.left * 0.6f).normalized;
+                    return (fwd + leg * 0.6f).normalized;
 
                 case CricketShot.Dilscoop:
-                    return (Vector3.back + Vector3.up * 0.4f).normalized;
+                    return (-fwd + Vector3.up * 0.4f).normalized;
 
                 default:
-                    return Vector3.forward;
+                    return fwd;
             }
         }
 

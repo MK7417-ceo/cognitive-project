@@ -10,7 +10,7 @@ public class RunUpController : MonoBehaviour
 {
     [Header("Run-up Settings")]
     public Transform creaseTarget;
-    public float runSpeed = 2.5f;
+    public float runSpeed = 3.2f;
     public bool isRunning = false;
 
     private Vector3 startPosition;
@@ -19,16 +19,39 @@ public class RunUpController : MonoBehaviour
 
     void Awake()
     {
-        startPosition = transform.position;
-        startRotation = transform.rotation;
+        EnsureCreaseTarget();
+        CaptureStartPosition();
     }
 
     void Start()
     {
-        if (startPosition == Vector3.zero && transform.position != Vector3.zero)
+        EnsureCreaseTarget();
+        if (startPosition == Vector3.zero || (creaseTarget != null && Vector3.Distance(startPosition, creaseTarget.position) < 2.0f))
         {
-            startPosition = transform.position;
-            startRotation = transform.rotation;
+            CaptureStartPosition();
+        }
+    }
+
+    private void EnsureCreaseTarget()
+    {
+        if (creaseTarget == null)
+        {
+            var go = GameObject.Find("CreaseTarget") ?? GameObject.Find("Stumps baller side");
+            if (go != null) creaseTarget = go.transform;
+        }
+    }
+
+    private void CaptureStartPosition()
+    {
+        startPosition = transform.position;
+        startRotation = transform.rotation;
+
+        if (creaseTarget != null && Vector3.Distance(startPosition, creaseTarget.position) < 2.0f)
+        {
+            // Bowler was positioned directly at crease; establish authentic ~11m run-up origin
+            Vector3 offset = new Vector3(11.5f, 0f, 0f);
+            startPosition = creaseTarget.position + offset;
+            transform.position = startPosition;
         }
     }
 
@@ -39,14 +62,14 @@ public class RunUpController : MonoBehaviour
             Vector3 fixedTarget = new Vector3(creaseTarget.position.x, transform.position.y, creaseTarget.position.z);
             float distance = Vector3.Distance(transform.position, fixedTarget);
 
-            if (distance > 0.08f)
+            if (distance > 0.12f)
             {
                 // Always face the crease while running in
                 Vector3 lookDir = fixedTarget - transform.position;
                 lookDir.y = 0f;
                 if (lookDir.sqrMagnitude > 0.001f)
                 {
-                    transform.rotation = Quaternion.LookRotation(lookDir);
+                    transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(lookDir), 15f * Time.deltaTime);
                 }
 
                 transform.position = Vector3.MoveTowards(transform.position, fixedTarget, runSpeed * Time.deltaTime);
@@ -65,6 +88,12 @@ public class RunUpController : MonoBehaviour
     /// </summary>
     public void BeginRunUp(float targetDuration = 0f)
     {
+        EnsureCreaseTarget();
+        if (startPosition == Vector3.zero || (creaseTarget != null && Vector3.Distance(startPosition, creaseTarget.position) < 2.0f))
+        {
+            CaptureStartPosition();
+        }
+
         transform.position = startPosition;
         transform.rotation = startRotation;
 
@@ -72,7 +101,11 @@ public class RunUpController : MonoBehaviour
         {
             Vector3 fixedTarget = new Vector3(creaseTarget.position.x, startPosition.y, creaseTarget.position.z);
             float dist = Vector3.Distance(startPosition, fixedTarget);
-            runSpeed = dist / targetDuration;
+            runSpeed = Mathf.Clamp(dist / targetDuration, 2.5f, 6.0f);
+        }
+        else
+        {
+            runSpeed = 3.2f;
         }
 
         isRunning = true;

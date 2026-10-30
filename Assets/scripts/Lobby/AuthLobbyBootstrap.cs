@@ -18,6 +18,14 @@ public static class AuthLobbyBootstrap
     {
         if (Object.FindAnyObjectByType<VRLobbyManager>() != null) return;
 
+        // Bypass VR lobby auto-load when direct cricket match / WCC2 match is active
+        if (Object.FindAnyObjectByType<WCC2.Core.MatchController>(FindObjectsInactive.Include) != null ||
+            Object.FindAnyObjectByType<WCC2.Core.WCC2RuntimeBootstrapper>(FindObjectsInactive.Include) != null ||
+            Object.FindAnyObjectByType<CricketMatchManager>(FindObjectsInactive.Include) != null)
+        {
+            return;
+        }
+
         bool isCricketScene =
             Object.FindAnyObjectByType<BowlingManager>(FindObjectsInactive.Include) != null ||
             Object.FindAnyObjectByType<OverManager>(FindObjectsInactive.Include) != null ||
