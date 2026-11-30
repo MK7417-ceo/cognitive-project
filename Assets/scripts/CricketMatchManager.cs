@@ -52,6 +52,23 @@ public class CricketMatchManager : MonoBehaviour
     {
         Instance = this;
         BuildUI();
+
+        // MCC Laws of Cricket Core Systems
+        if (FindAnyObjectByType<CricketAudioSystem>() == null)
+        {
+            var audioGo = new GameObject("CricketAudioSystem");
+            audioGo.AddComponent<CricketAudioSystem>();
+        }
+        if (FindAnyObjectByType<MCCLawsManager>() == null)
+        {
+            var lawsGo = new GameObject("MCCLawsManager");
+            lawsGo.AddComponent<MCCLawsManager>();
+        }
+        if (FindAnyObjectByType<CricketBroadcastHUD>() == null)
+        {
+            var hudGo = new GameObject("CricketBroadcastHUD");
+            hudGo.AddComponent<CricketBroadcastHUD>();
+        }
     }
 
     void Start()
@@ -75,7 +92,17 @@ public class CricketMatchManager : MonoBehaviour
 
         Vector3 batsmanPos = new Vector3(-13.3f, 0f, 2.1f);
         var batsman = FindAnyObjectByType<PlayerMovement>(FindObjectsInactive.Include);
-        if (batsman != null) batsmanPos = batsman.transform.position;
+        if (batsman != null)
+        {
+            batsman.transform.localScale = Vector3.one; // Standard human proportions (no giant batsman)
+            batsmanPos = batsman.transform.position;
+        }
+
+        // Standardize all bowlers to normal human scale (no miniature/tiny bowlers)
+        foreach (var b in FindObjectsByType<BowlingManager>(FindObjectsInactive.Include))
+        {
+            if (b != null) b.transform.localScale = Vector3.one;
+        }
 
         Vector3 pc = (bowlerPos + batsmanPos) * 0.5f;
         pc.y = 0f;
@@ -85,21 +112,43 @@ public class CricketMatchManager : MonoBehaviour
         if (humanTemplate == null)
             Debug.LogWarning("CricketMatchManager: no humanoid template found; match scoring and ball play will continue without generated keeper/fielders.");
 
-        var mainWicketTarget = GameObject.Find("StumpTarget");
-        if (mainWicketTarget == null)
+        // Find the authentic pitch wicket on the pitch turf
+        var pitchWicketObj = GameObject.Find("stumps batsman side") ?? GameObject.Find("StumpTarget");
+        if (pitchWicketObj == null)
         {
-            Debug.LogError("CricketMatchManager: main yellow wicket target 'StumpTarget' is missing.");
+            Debug.LogError("CricketMatchManager: pitch wicket is missing.");
             StartCoroutine(WatchForBalls());
             return;
         }
 
-        // Each system below is independent: if one fails, the rest must
-        // still run. Never let one exception kill the whole match.
+        Vector3 pitchWicketPos = pitchWicketObj.transform.position;
+
+        // Clean up any extra/duplicate wickets and extra lines (strictly keep only the pitch wicket)
+        var extraStriker = GameObject.Find("PhysicalStumps_Striker");
+        if (extraStriker != null) Destroy(extraStriker);
+        var extraNonStriker = GameObject.Find("PhysicalStumps_NonStriker");
+        if (extraNonStriker != null) Destroy(extraNonStriker);
+        var extraCreases = GameObject.Find("MCC_Crease_Markings");
+        if (extraCreases != null) Destroy(extraCreases);
+
+        // Ensure real pitch wicket & bails are fully visible and active
+        var pitchStumps = GameObject.Find("stumps batsman side");
+        if (pitchStumps != null)
+        {
+            foreach (var r in pitchStumps.GetComponentsInChildren<Renderer>(true))
+                r.enabled = true;
+        }
+        var pitchBails = GameObject.Find("bails");
+        if (pitchBails != null)
+        {
+            foreach (var r in pitchBails.GetComponentsInChildren<Renderer>(true))
+                r.enabled = true;
+        }
+
+        // Attach hit detection trigger directly to the real pitch wicket
         try
         {
-            // Use the yellow V-shaped scene wicket instead of creating a
-            // second white set beside the batsman.
-            Stumps = StumpsPhysics.Build(mainWicketTarget.transform.position, bowlerPos);
+            Stumps = StumpsPhysics.Build(pitchWicketPos, bowlerPos);
         }
         catch (System.Exception e)
         {
@@ -174,6 +223,25 @@ public class CricketMatchManager : MonoBehaviour
         catch (System.Exception e)
         {
             Debug.LogError($"CricketMatchManager: batting-run setup failed: {e.Message}");
+        }
+
+        // Clean up any extra / duplicate wickets from previous runs
+        var lingeringStriker = GameObject.Find("PhysicalStumps_Striker");
+        if (lingeringStriker != null) Destroy(lingeringStriker);
+        var lingeringNonStriker = GameObject.Find("PhysicalStumps_NonStriker");
+        if (lingeringNonStriker != null) Destroy(lingeringNonStriker);
+        var lingeringCreases = GameObject.Find("MCC_Crease_Markings");
+        if (lingeringCreases != null) Destroy(lingeringCreases);
+
+        try
+        {
+            // 3D Umpires (MCC Law 2 & 2.13) positioned relative to the real pitch wicket
+            if (humanTemplate != null && Stumps != null)
+                Umpire3DSystem.Build(bowlerPos, Stumps.transform.position, humanTemplate);
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogError($"CricketMatchManager: umpire 3D setup failed: {e.Message}");
         }
 
         StartCoroutine(WatchForBalls());
@@ -337,16 +405,57 @@ public class CricketMatchManager : MonoBehaviour
             Runs += calledRuns;
         }
 
+        string hudSymbol = ".";
         switch (result)
         {
-            case DeliveryResult.BoundaryFour: Runs += 4; break;
-            case DeliveryResult.BoundarySix: Runs += 6; break;
+            case DeliveryResult.BoundaryFour:
+                Runs += 4;
+                hudSymbol = "4";
+                Umpire3DSystem.Instance?.Signal("FOUR! (Law 19)", Color.yellow);
+                break;
+            case DeliveryResult.BoundarySix:
+                Runs += 6;
+                hudSymbol = "6";
+                Umpire3DSystem.Instance?.Signal("SIX RUNS! (Law 19)", Color.cyan);
+                break;
             case DeliveryResult.Wicket:
-            case DeliveryResult.RunOut: Wickets++; break;
-            case DeliveryResult.Wide: Runs++; Extras++; legal = false; break;
-            case DeliveryResult.NoBall: Runs++; Extras++; legal = false; break;
-            // Runs for this result were included above with calledRuns.
-            case DeliveryResult.Runs: break;
+                Wickets++;
+                hudSymbol = "W";
+                Umpire3DSystem.Instance?.Signal("OUT! (Law 32-39)", Color.red);
+                break;
+            case DeliveryResult.RunOut:
+                Wickets++;
+                hudSymbol = "W";
+                Umpire3DSystem.Instance?.Signal("RUN OUT! (Law 38)", Color.red);
+                break;
+            case DeliveryResult.Wide:
+                Runs++;
+                Extras++;
+                legal = false;
+                hudSymbol = "Wd";
+                Umpire3DSystem.Instance?.Signal("WIDE BALL (Law 22)", Color.magenta);
+                break;
+            case DeliveryResult.NoBall:
+                Runs++;
+                Extras++;
+                legal = false;
+                hudSymbol = "Nb";
+                Umpire3DSystem.Instance?.Signal("NO BALL! (Law 21)\nFREE HIT", Color.red);
+                break;
+            case DeliveryResult.Dot:
+                hudSymbol = ".";
+                Umpire3DSystem.Instance?.Signal("DOT BALL", Color.white, 1.5f);
+                break;
+            case DeliveryResult.Runs:
+                hudSymbol = Mathf.Max(calledRuns, runs).ToString();
+                Umpire3DSystem.Instance?.Signal($"{hudSymbol} RUNS", Color.green, 2.0f);
+                break;
+        }
+
+        if (CricketBroadcastHUD.Instance != null)
+        {
+            CricketBroadcastHUD.Instance.RecordBallInOver(hudSymbol);
+            CricketBroadcastHUD.Instance.UpdateScore(Runs, Wickets, LegalBalls, oversPerInnings, Runs, LegalBalls, "Fast Bowler", 138.5f);
         }
 
         if (legal)
@@ -375,8 +484,11 @@ public class CricketMatchManager : MonoBehaviour
                 OverManager.Instance.RecordBall();
 
             // Batters change strike at the end of every completed over.
-            if (LegalBalls > 0 && LegalBalls % 6 == 0 && battingRuns != null)
-                battingRuns.SwapStrike();
+            if (LegalBalls > 0 && LegalBalls % 6 == 0)
+            {
+                if (battingRuns != null) battingRuns.SwapStrike();
+                CricketBroadcastHUD.Instance?.ClearOverTimeline();
+            }
         }
 
         if (inningsEnded)

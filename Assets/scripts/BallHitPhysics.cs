@@ -48,6 +48,8 @@ public class BallHitPhysics : MonoBehaviour
     const float BatContactCooldown = 0.25f; // one contact = one shot, not many
     bool outcomeRecorded;
     bool adjudicatedWide;
+    bool touchedBat;
+    Vector3 pitchPoint;
 
     public BowlingManager DeliveringBowler { get; set; }
 
@@ -119,6 +121,8 @@ public class BallHitPhysics : MonoBehaviour
                 if (cp.normal.y > 0.5f)
                 {
                     hasPitched = true;
+                    pitchPoint = cp.point;
+                    CricketAudioSystem.Instance?.PlayPitchBounce(cp.point);
                     ApplyPitchBehaviour();
                     break;
                 }
@@ -133,6 +137,27 @@ public class BallHitPhysics : MonoBehaviour
             {
                 OnBowled();
                 return;
+            }
+        }
+
+        // LBW check (MCC Law 36): strikes batter pad/body without hitting bat
+        if (State == BallState.Flying && !touchedBat && collision.contactCount > 0)
+        {
+            var batsman = collision.gameObject.GetComponentInParent<PlayerMovement>();
+            if (batsman != null && hasPitched)
+            {
+                var cp = collision.GetContact(0);
+                var match = CricketMatchManager.Instance;
+                Vector3 stumpPos = match != null && match.Stumps != null ? match.Stumps.transform.position : batsman.transform.position + Vector3.back * 1.2f;
+                var lbw = MCCLawsManager.Instance != null ? MCCLawsManager.Instance.EvaluateLBW(pitchPoint, cp.point, rb.linearVelocity, stumpPos, false) : default;
+                if (lbw.isOut)
+                {
+                    CricketBroadcastHUD.Instance?.ShowHawkEyeLBW(lbw);
+                    State = BallState.Dead;
+                    Resolve(CricketMatchManager.DeliveryResult.Wicket);
+                    CricketAudioSystem.Instance?.PlayCrowdCheer(0.9f);
+                    return;
+                }
             }
         }
 
@@ -248,6 +273,7 @@ public class BallHitPhysics : MonoBehaviour
 
         var stumps = FindAnyObjectByType<StumpsPhysics>();
         if (stumps != null) stumps.KnockDown(incoming);
+        CricketAudioSystem.Instance?.PlayStumpsHit(transform.position);
 
         // Deflect back off the stumps with a pop-up, like a real bowled ball.
         Vector3 back = -incoming;
@@ -295,9 +321,13 @@ public class BallHitPhysics : MonoBehaviour
         // Slow swing: block, not a shot.
         if (!tracker.IsRealSwing())
         {
+            MetaQuestVRManager.Instance?.TriggerBatHaptics(0.45f, 0.08f);
             OnBlock();
             return;
         }
+
+        // Real swing contact: send powerful sweet-spot haptic pulse to Quest controllers
+        MetaQuestVRManager.Instance?.TriggerBatHaptics(0.95f, 0.16f);
 
         Vector3 batVel = tracker.GetVelocityAtPoint(contactPoint);
         Vector3 incoming = rb.linearVelocity;
@@ -330,6 +360,10 @@ public class BallHitPhysics : MonoBehaviour
         // Spin from the bat's rotation + a little loft spin, like a real shot.
         rb.angularVelocity = tracker.GetAngularVelocity() * 0.5f
             + Vector3.Cross(exit.normalized, Vector3.up) * exitSpeed * 0.2f;
+
+        touchedBat = true;
+        if (sweetDist < 0.18f) CricketAudioSystem.Instance?.PlayBatCrack(contactPoint);
+        else CricketAudioSystem.Instance?.PlayEdgeSnick(contactPoint);
 
         State = BallState.Hit;
         bounces = 0;
@@ -464,6 +498,7 @@ public class BallHitPhysics : MonoBehaviour
                     State = BallState.Dead;
                     Resolve(six ? CricketMatchManager.DeliveryResult.BoundarySix : CricketMatchManager.DeliveryResult.BoundaryFour);
                     m.ShowMessage(six ? "SIX!" : "FOUR!", Color.yellow, 3f);
+                    CricketAudioSystem.Instance?.PlayCrowdCheer(six ? 1.0f : 0.8f);
                     Debug.Log($"BallHitPhysics: {(six ? "SIX" : "FOUR")} (bounces={bounces})");
 
                     // A boundary ends the ball's playable life. Remove it now
@@ -484,34 +519,29 @@ public class BallHitPhysics : MonoBehaviour
         if (State != BallState.Flying)
         {
             lifeTimer -= Time.deltaTime;
-            if (lifeTimer <= 0f) Destroy(gameObject);
+            if (lifeTimer <= 0f)
+            {
+                BallThrower.ReleaseMatchBall(gameObject);
+                Destroy(gameObject);
+            }
             return;
         }
 
-        // Phase 1: flying ball cleanup WITHOUT a fixed timer.
-        // A live ball is never deleted for being slow or old. Only a ball
-        // that has actually stopped, fallen off the world, or rolled far
-        // away is retired, so the bowler can bowl the next delivery.
-        // This, together with BallThrower no longer using Destroy(5 s),
-        // is the boundary-vanish fix.
-        if (rb != null && rb.linearVelocity.magnitude < 0.05f)
-        {
-            staleTimer += Time.deltaTime;
-            if (staleTimer > 3f)
-            {
-                State = BallState.Dead;
-                lifeTimer = 2f;
-            }
-        }
-        else
-        {
-            staleTimer = 0f;
-        }
+        // Delivery lifecycle for unhit balls:
+        // A live delivery that was left or missed by the batter
+        // settles cleanly as a Dot ball so the bowler can bowl the next ball.
+        staleTimer += Time.deltaTime;
+        bool stoppedMoving = rb != null && rb.linearVelocity.magnitude < 0.35f && staleTimer > 1.2f;
+        var matchInstance = CricketMatchManager.Instance;
+        bool passedWickets = matchInstance != null && matchInstance.Stumps != null && 
+            (transform.position.z > matchInstance.Stumps.transform.position.z + 1.2f || staleTimer > 3.5f);
 
-        if (transform.position.y < -2f)
+        if (stoppedMoving || passedWickets || transform.position.y < -2f)
         {
             State = BallState.Dead;
-            lifeTimer = 0.5f;
+            lifeTimer = 0.6f;
+            Resolve(CricketMatchManager.DeliveryResult.Dot);
+            BallThrower.ReleaseMatchBall(gameObject);
         }
     }
 

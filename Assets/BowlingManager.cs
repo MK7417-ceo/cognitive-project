@@ -69,6 +69,8 @@ public class BowlingManager : MonoBehaviour
     Vector3 runUpStartPos;
     Quaternion runUpStartRot;
     bool waitingForNextBall = false;
+    bool ballReleasedThisDelivery = false;
+    Coroutine releaseRoutine;
 
     void Start()
     {
@@ -100,24 +102,115 @@ public class BowlingManager : MonoBehaviour
         currentBowler = bowlerOrder[bowlerIndex];
         UpdateBowlingStyleUI();
 
-        var runUp = GetComponent<RunUpController>();
-        // Resolve the delivery hand before any animation event can fire. The
-        // initial run-up can emit a stale release event on some imported rigs.
-        ConfigureBowlerType(false);
-        if (runUp != null)
+        StartDelivery();
+    }
+
+    void Update()
+    {
+        // Allow player to manually trigger bowl anytime using SPACEBAR or B
+        if (UnityEngine.InputSystem.Keyboard.current != null)
         {
-            runUp.RunUpReachedCrease += ApplyBowlerType;
-            if (!runUp.isRunning) ApplyBowlerType();
-        }
-        else
-        {
-            ApplyBowlerType();
+            if (UnityEngine.InputSystem.Keyboard.current.spaceKey.wasPressedThisFrame ||
+                UnityEngine.InputSystem.Keyboard.current.bKey.wasPressedThisFrame)
+            {
+                if (waitingForNextBall)
+                {
+                    StopAllCoroutines();
+                    waitingForNextBall = false;
+                }
+                if (BallThrower.ActiveMatchBall != null)
+                {
+                    var stuck = BallThrower.ActiveMatchBall;
+                    BallThrower.ReleaseMatchBall(stuck);
+                    Destroy(stuck);
+                }
+                StartDelivery();
+            }
         }
     }
 
-    void ApplyBowlerType()
+    /// <summary>
+    /// Exact delivery release timestamp corresponding to each bowler's motion-capture animation.
+    /// Fast Bowler: 6.75s, Medium Fast: 4.07s, Spin: 2.37s / 1.68s.
+    /// </summary>
+    public float GetExpectedReleaseDelay(BowlerType type)
     {
+        switch (type)
+        {
+            case BowlerType.LeftArmFast:
+            case BowlerType.RightArmFast:
+                return 6.75f;
+            case BowlerType.LeftArmMediumFast:
+            case BowlerType.RightArmMediumFast:
+                return 4.07f;
+            case BowlerType.LeftArmOrthodoxSpin:
+            case BowlerType.RightArmLegSpin:
+                return 2.37f;
+            case BowlerType.LeftArmWristSpin:
+                return 1.65f;
+            case BowlerType.RightArmOffSpin:
+                return 1.68f;
+            default:
+                return 2.5f;
+        }
+    }
+
+    /// <summary>
+    /// Starts a delivery: places bowler at the run-up mark, triggers the mocap running & delivery
+    /// animation, and moves him smoothly to the crease in sync with the stride timing.
+    /// </summary>
+    public void StartDelivery()
+    {
+        if (CricketMatchManager.Instance != null && CricketMatchManager.Instance.InningsComplete)
+            return;
+
+        ballReleasedThisDelivery = false;
+        waitingForNextBall = false;
+
+        float releaseDelay = GetExpectedReleaseDelay(currentBowler);
+
+        var runUp = GetComponent<RunUpController>();
+        if (runUp != null)
+        {
+            runUp.BeginRunUp(releaseDelay);
+        }
+        else
+        {
+            transform.position = runUpStartPos;
+            transform.rotation = runUpStartRot;
+        }
+
         ConfigureBowlerType(true);
+
+        if (releaseRoutine != null) StopCoroutine(releaseRoutine);
+        releaseRoutine = StartCoroutine(GuaranteedBallReleaseRoutine(releaseDelay));
+    }
+
+    IEnumerator GuaranteedBallReleaseRoutine(float releaseDelay)
+    {
+        // Add safety window past the exact mocap event timestamp so the animation
+        // event has first priority. If it drops or lags, fallback releases cleanly!
+        yield return new WaitForSeconds(releaseDelay + 0.25f);
+        if (!ballReleasedThisDelivery && !waitingForNextBall)
+        {
+            OnBallRelease();
+        }
+    }
+
+    float GetBowlingTypeBlendValue(BowlerType type)
+    {
+        switch (type)
+        {
+            case BowlerType.LeftArmFast: return 1f;
+            case BowlerType.LeftArmMediumFast: return 2f;
+            case BowlerType.LeftArmOrthodoxSpin: return 3f;
+            case BowlerType.LeftArmWristSpin: return 4f;
+            case BowlerType.RightArmFast: return 5f;
+            case BowlerType.RightArmMediumFast: return 6f;
+            case BowlerType.RightArmOffSpin: return 7f;
+            case BowlerType.RightArmLegSpin: return 8f;
+            default: return 5f;
+        }
     }
 
     void ConfigureBowlerType(bool playBowlingAnimation)
@@ -142,6 +235,11 @@ public class BowlingManager : MonoBehaviour
         // HAND SPAWN
         activeSpawn = isLeftArm ? leftHandSpawn : rightHandSpawn;
 
+        if (animator != null)
+        {
+            animator.SetFloat("BowlingType", GetBowlingTypeBlendValue(currentBowler));
+        }
+
         // ONLY ONE ANIMATOR TRIGGER
         if (playBowlingAnimation && animator != null)
         {
@@ -162,28 +260,45 @@ public class BowlingManager : MonoBehaviour
         return variations[idx];
     }
 
-    // ANIMATION EVENT
+    // ANIMATION EVENT (Also called by GuaranteedBallReleaseRoutine)
     public void OnBallRelease()
     {
+        if (ballReleasedThisDelivery) return;
+        ballReleasedThisDelivery = true;
+
+        if (releaseRoutine != null)
+        {
+            StopCoroutine(releaseRoutine);
+            releaseRoutine = null;
+        }
+
         // A delivery animation may already be playing when the innings ends.
-        // Do not emit a ball from its late animation event.
         if (CricketMatchManager.Instance != null && CricketMatchManager.Instance.InningsComplete)
             return;
 
-        // Ignore a release event from an animation that fired before the
-        // bowler reached the crease. RunUpReachedCrease starts a fresh bowl.
         var runUp = GetComponent<RunUpController>();
-        if (runUp != null && runUp.isRunning) return;
+        if (runUp != null)
+        {
+            runUp.StopRunUp();
+        }
 
-        // Animation events can fire more than once while a delivery cycle is active.
         if (waitingForNextBall) return;
 
-        // Another bowler or a leftover ball already owns the field. Queue the
-        // normal delivery cycle instead of creating a second live ball.
+        // Force-clear any dead or stale ball so bowler is never stuck.
         if (BallThrower.ActiveMatchBall != null)
         {
-            StartCoroutine(NextBallRoutine());
-            return;
+            var oldBall = BallThrower.ActiveMatchBall;
+            var oldPhysics = oldBall.GetComponent<BallHitPhysics>();
+            if (oldPhysics != null && (oldPhysics.State == BallHitPhysics.BallState.Dead || !oldBall.activeInHierarchy))
+            {
+                BallThrower.ReleaseMatchBall(oldBall);
+                Destroy(oldBall);
+            }
+            else
+            {
+                StartCoroutine(NextBallRoutine());
+                return;
+            }
         }
 
         if (ballPrefab == null)
@@ -267,8 +382,6 @@ public class BowlingManager : MonoBehaviour
     void OnBallDelivered()
     {
         // Real rhythm: pause, walk back to the run-up start, THEN bowl again.
-        // (Previously the trigger re-fired instantly, so the bowler bowled
-        // nonstop and the run-up broke after a few balls.)
         if (!waitingForNextBall)
             StartCoroutine(NextBallRoutine());
     }
@@ -298,17 +411,7 @@ public class BowlingManager : MonoBehaviour
         currentBowler = bowlerOrder[bowlerIndex];
         waitingForNextBall = false;
         UpdateBowlingStyleUI();
-        ConfigureBowlerType(false);
-
-        var runUp = GetComponent<RunUpController>();
-        if (runUp != null)
-            runUp.BeginRunUp();
-        else
-        {
-            transform.position = runUpStartPos;
-            transform.rotation = runUpStartRot;
-            ApplyBowlerType();
-        }
+        StartDelivery();
     }
 
     IEnumerator NextBallRoutine()
@@ -317,46 +420,34 @@ public class BowlingManager : MonoBehaviour
 
         yield return new WaitForSeconds(betweenBallsDelay);
 
-// Phase 1 / bowler-timing fix: do NOT bowl the next delivery while
-        // the current ball is still live. Real cricket waits for the ball
-        // to be dead, caught, bowled, or to cross the boundary. The old
-        // fixed-delay-only logic, combined with BallThrower's 5 s destroy,
-        // is what made a hit ball vanish between the bat and the boundary.
-        // Safety timeout (30 s) so a stuck ball can never freeze the match.
+        // Do NOT bowl the next delivery while the current ball is still live.
+        // Safety timeout (3.5 s) so a dead/stuck ball never freezes the match.
         float waited = 0f;
-        while (waited < 30f)
+        while (waited < 3.5f)
         {
-            if (BallThrower.ActiveMatchBall == null)
-            {
-                bool anyLive = false;
-                foreach (var hp in FindObjectsByType<BallHitPhysics>(FindObjectsInactive.Exclude))
-                {
-                    if (hp.State == BallHitPhysics.BallState.Flying) anyLive = true;
-                    else if (hp.State == BallHitPhysics.BallState.Hit && !hp.IsBoundaryResolved) anyLive = true;
-                }
-                if (!anyLive) break;
-            }
+            if (BallThrower.ActiveMatchBall == null) break;
             yield return new WaitForSeconds(0.25f);
             waited += 0.25f;
+        }
+
+        // Force cleanup any remaining ball so bowler never freezes
+        if (BallThrower.ActiveMatchBall != null)
+        {
+            var stuck = BallThrower.ActiveMatchBall;
+            BallThrower.ReleaseMatchBall(stuck);
+            Destroy(stuck);
         }
 
         bool inningsComplete = CricketMatchManager.Instance != null &&
             CricketMatchManager.Instance.InningsComplete;
         if (!inningsComplete)
         {
-            // Walk back: return to the run-up start like a real bowler turning around.
-            var runUp = GetComponent<RunUpController>();
-            if (runUp != null)
-                runUp.BeginRunUp();
-            else
-            {
-                transform.position = runUpStartPos;
-                transform.rotation = runUpStartRot;
-                ApplyBowlerType();
-            }
+            StartDelivery();
         }
-
-        waitingForNextBall = false;
+        else
+        {
+            waitingForNextBall = false;
+        }
     }
 
     void UpdateBowlingStyleUI()

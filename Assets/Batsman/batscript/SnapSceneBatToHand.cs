@@ -49,6 +49,16 @@ public class SnapSceneBatToHand : MonoBehaviour
 
     void Update()
     {
+        // If bat is currently held in VR by Meta Quest controller, do NOT yank it away!
+        if (batInstance != null)
+        {
+            var grab = batInstance.GetComponent<UnityEngine.XR.Interaction.Toolkit.Interactables.XRGrabInteractable>();
+            if (grab != null && grab.isSelected)
+            {
+                return;
+            }
+        }
+
         if (batInstance == null || batHolder == null || batInstance.transform.parent != batHolder)
         {
             FixBatAndAttachToHand();

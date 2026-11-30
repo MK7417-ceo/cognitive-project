@@ -130,7 +130,7 @@ public class VRLobbyManager : MonoBehaviour
 
         // Must run in Awake (see header): bowlers' Start() fires the first
         // Bowl trigger, so they must be inactive before Start runs.
-        CollectBowlers();
+        // CollectBowlers();
         bowlersWereActive = false;
         foreach (var b in bowlers)
         {
@@ -175,7 +175,7 @@ public class VRLobbyManager : MonoBehaviour
 
     private void StartBowling(bool isMatch)
     {
-        CollectBowlers();
+        // CollectBowlers();
         Time.timeScale = 1f;
         RestorePlayerRigToMatch();
         foreach (var b in bowlers)
