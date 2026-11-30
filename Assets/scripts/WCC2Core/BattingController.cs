@@ -194,6 +194,7 @@ namespace WCC2.Core
 
                 // Transfer calculated exit velocity to ball
                 activeBall.ApplyBatImpulse(result.ExitVelocity, 1.0f);
+                MetaQuestVRManager.Instance?.TriggerBatHaptics(result.Quality == TimingQuality.Perfect ? 1.0f : 0.7f, 0.15f);
 
                 OnTimingEvaluated?.Invoke(timing.Quality);
                 OnShotPlayed?.Invoke(result);

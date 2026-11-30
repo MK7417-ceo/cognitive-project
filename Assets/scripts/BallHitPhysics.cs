@@ -311,9 +311,13 @@ public class BallHitPhysics : MonoBehaviour
         // Slow swing: block, not a shot.
         if (!tracker.IsRealSwing())
         {
+            MetaQuestVRManager.Instance?.TriggerBatHaptics(0.45f, 0.08f);
             OnBlock();
             return;
         }
+
+        // Real swing contact: send powerful sweet-spot haptic pulse to Quest controllers
+        MetaQuestVRManager.Instance?.TriggerBatHaptics(0.95f, 0.16f);
 
         Vector3 batVel = tracker.GetVelocityAtPoint(contactPoint);
         Vector3 incoming = rb.linearVelocity;
