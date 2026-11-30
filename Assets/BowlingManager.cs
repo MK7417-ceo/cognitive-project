@@ -72,6 +72,14 @@ public class BowlingManager : MonoBehaviour
     bool ballReleasedThisDelivery = false;
     Coroutine releaseRoutine;
 
+    // True while a delivery is in progress (run-up started, ball not yet
+    // released). StartDelivery is called from three places - this component's
+    // own Start, the WCC2 MatchController and the WCC2 bootstrapper - and
+    // without this guard each call teleports the bowler back to the run-up
+    // mark and restarts the release timer, so the bowler never reaches the
+    // crease and never releases a ball.
+    bool isDelivering = false;
+
     void Start()
     {
         if (bowlerOrder == null || bowlerOrder.Length == 0)
@@ -124,6 +132,9 @@ public class BowlingManager : MonoBehaviour
                     BallThrower.ReleaseMatchBall(stuck);
                     Destroy(stuck);
                 }
+                // Manual re-bowl: clear the in-progress flag so the guard in
+                // StartDelivery does not swallow this deliberate restart.
+                isDelivering = false;
                 StartDelivery();
             }
         }
@@ -161,8 +172,18 @@ public class BowlingManager : MonoBehaviour
     /// </summary>
     public void StartDelivery()
     {
+        // One delivery at a time: a second StartDelivery while the bowler is
+        // already running in would restart the run-up and the release timer.
+        if (isDelivering) return;
         if (CricketMatchManager.Instance != null && CricketMatchManager.Instance.InningsComplete)
             return;
+
+        // A disabled component's coroutine never ticks, so a delivery started
+        // on a disabled BowlingManager would run up but never release.
+        // (Start() disables this component only when the prefab/variations
+        // are misconfigured; a later StartDelivery must not silently die.)
+        enabled = true;
+        isDelivering = true;
 
         ballReleasedThisDelivery = false;
         waitingForNextBall = false;
@@ -184,6 +205,7 @@ public class BowlingManager : MonoBehaviour
 
         if (releaseRoutine != null) StopCoroutine(releaseRoutine);
         releaseRoutine = StartCoroutine(GuaranteedBallReleaseRoutine(releaseDelay));
+        Debug.Log($"BowlingManager: delivery started by '{name}' ({currentBowler}), release in {releaseDelay + 0.25f:F2}s, spawn={(activeSpawn != null ? activeSpawn.name : "NULL")}.");
     }
 
     IEnumerator GuaranteedBallReleaseRoutine(float releaseDelay)
@@ -218,12 +240,9 @@ public class BowlingManager : MonoBehaviour
         if (CricketMatchManager.Instance != null && CricketMatchManager.Instance.InningsComplete)
             return;
 
-        // LEFT / RIGHT ARM
-        isLeftArm =
-            currentBowler == BowlerType.LeftArmFast ||
-            currentBowler == BowlerType.LeftArmMediumFast ||
-            currentBowler == BowlerType.LeftArmOrthodoxSpin ||
-            currentBowler == BowlerType.LeftArmWristSpin;
+        // LEFT / RIGHT ARM + HAND SPAWN (resolved here and lazily again at
+        // release, so an animation event can never find it null).
+        ResolveActiveSpawn();
 
         // SPIN / FAST
         isSpinBowler =
@@ -231,9 +250,6 @@ public class BowlingManager : MonoBehaviour
             currentBowler == BowlerType.LeftArmWristSpin ||
             currentBowler == BowlerType.RightArmOffSpin ||
             currentBowler == BowlerType.RightArmLegSpin;
-
-        // HAND SPAWN
-        activeSpawn = isLeftArm ? leftHandSpawn : rightHandSpawn;
 
         if (animator != null)
         {
@@ -245,6 +261,36 @@ public class BowlingManager : MonoBehaviour
         {
             animator.ResetTrigger("Bowl");
             animator.SetTrigger("Bowl");
+        }
+    }
+
+    /// <summary>
+    /// (Re)computes which hand releases the ball, from the bowler's arm.
+    /// Falls back to a hand-spawn transform found by name if the serialized
+    /// spawn references are missing, so a delivery is never dropped with
+    /// "activeSpawn is not set" when the data is recoverable.
+    /// </summary>
+    void ResolveActiveSpawn()
+    {
+        isLeftArm =
+            currentBowler == BowlerType.LeftArmFast ||
+            currentBowler == BowlerType.LeftArmMediumFast ||
+            currentBowler == BowlerType.LeftArmOrthodoxSpin ||
+            currentBowler == BowlerType.LeftArmWristSpin;
+
+        activeSpawn = isLeftArm ? leftHandSpawn : rightHandSpawn;
+        if (activeSpawn != null) return;
+
+        string side = isLeftArm ? "left" : "right";
+        foreach (Transform child in GetComponentsInChildren<Transform>(true))
+        {
+            if (child == null) continue;
+            string n = child.name.ToLowerInvariant();
+            if (n.Contains("spawn") && n.Contains(side))
+            {
+                activeSpawn = child;
+                return;
+            }
         }
     }
 
@@ -274,7 +320,10 @@ public class BowlingManager : MonoBehaviour
 
         // A delivery animation may already be playing when the innings ends.
         if (CricketMatchManager.Instance != null && CricketMatchManager.Instance.InningsComplete)
+        {
+            isDelivering = false;
             return;
+        }
 
         var runUp = GetComponent<RunUpController>();
         if (runUp != null)
@@ -304,19 +353,32 @@ public class BowlingManager : MonoBehaviour
         if (ballPrefab == null)
         {
             Debug.LogError("BowlingManager: ballPrefab is not assigned.");
+            isDelivering = false;
             return;
         }
 
+        // Self-heal: an animation event can fire OnBallRelease on a bowler
+        // whose ConfigureBowlerType never ran (for example a delivery started
+        // before the innings ended, or a bowler activated after Start). Resolve
+        // the hand spawn from the bowler's arm instead of dropping the ball
+        // with "activeSpawn is not set" and freezing the match.
         if (activeSpawn == null)
         {
-            Debug.LogError("BowlingManager: activeSpawn is not set.");
-            return;
+            ResolveActiveSpawn();
+            if (activeSpawn == null)
+            {
+                Debug.LogError($"BowlingManager: activeSpawn is not set on '{name}' (leftHandSpawn={(leftHandSpawn != null ? leftHandSpawn.name : "NULL")}, rightHandSpawn={(rightHandSpawn != null ? rightHandSpawn.name : "NULL")}).");
+                isDelivering = false;
+                return;
+            }
+            Debug.LogWarning($"BowlingManager: activeSpawn was null on '{name}' at release; resolved lazily to '{activeSpawn.name}'.");
         }
 
         BallVariation v = PickVariation();
         if (v == null || v.targetPoint == null || v.timeToTarget <= 0.01f)
         {
             Debug.LogError("BowlingManager: selected ball variation is incomplete.");
+            isDelivering = false;
             return;
         }
 
@@ -346,6 +408,7 @@ public class BowlingManager : MonoBehaviour
         {
             Debug.LogError("BowlingManager: BallThrower component is missing on the ball prefab.");
             Destroy(ball);
+            isDelivering = false;
             return;
         }
 
@@ -410,6 +473,7 @@ public class BowlingManager : MonoBehaviour
         bowlerIndex = 0;
         currentBowler = bowlerOrder[bowlerIndex];
         waitingForNextBall = false;
+        isDelivering = false;
         UpdateBowlingStyleUI();
         StartDelivery();
     }
@@ -442,6 +506,9 @@ public class BowlingManager : MonoBehaviour
             CricketMatchManager.Instance.InningsComplete;
         if (!inningsComplete)
         {
+            // Clear the in-progress flag: the previous delivery is over, the
+            // next StartDelivery must not be swallowed by the guard.
+            isDelivering = false;
             StartDelivery();
         }
         else
