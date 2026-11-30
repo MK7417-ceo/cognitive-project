@@ -246,6 +246,12 @@ public class CricketMatchManager : MonoBehaviour
 
         StartCoroutine(WatchForBalls());
         Debug.Log("CricketMatchManager: all match systems started.");
+
+        // One frame later, normalize every human actor to real-cricket size
+        // against the stumps (Law 8: 0.7112 m) and hide the striker's own
+        // body from the first-person camera. Runs after all Start-phase
+        // runtime actors exist (fielders, keeper, umpires, non-striker clone).
+        StartCoroutine(PlayerScaleNormalizer.NormalizeNextFrame());
     }
 
     BowlingManager FindHumanBowlerTemplate()
