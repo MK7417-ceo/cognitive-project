@@ -99,6 +99,13 @@ namespace WCC2.Core
         {
             if (CurrentState == MatchInningState.MatchFinished) return;
 
+            // One delivery at a time: this is invoked both by the bootstrapper
+            // (~0.5 s after load) and by StartNewInnings (2.0 s invoke). Without
+            // this guard the second call re-triggers InitiateDelivery mid
+            // run-up, teleporting the bowler back to his mark and restarting
+            // the release timer, so the first ball never comes.
+            if (CurrentState == MatchInningState.BowlerRunUp) return;
+
             CurrentState = MatchInningState.BowlerRunUp;
 
             if (strikerBatsman != null && activeBall != null)

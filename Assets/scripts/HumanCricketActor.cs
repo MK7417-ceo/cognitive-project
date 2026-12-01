@@ -70,9 +70,15 @@ public static class HumanCricketActor
                         break;
                     }
                 }
-                if (standIdleClip == null && overrideCtrl.animationClips.Length > 0)
+                // Do NOT fall back to animationClips[0] when no idle clip is
+                // found: clip 0 is usually a bowling take, and freezing a
+                // fielder on a random frame of it leaves fielders lying flat
+                // on the ground. With no genuine idle clip, leave the
+                // controller untouched: its default state is StandIdle, which
+                // is how the scene bowlers stand upright.
+                if (standIdleClip == null)
                 {
-                    standIdleClip = overrideCtrl.animationClips[0];
+                    Debug.LogWarning($"HumanCricketActor: no idle clip found for {actorName}; leaving animator controller unchanged.");
                 }
 
                 if (standIdleClip != null)

@@ -149,15 +149,24 @@ public class CameraSwitcher : MonoBehaviour
 
     /// <summary>
     /// Configures or auto-generates the 9 standard cricket camera angles.
+    /// Anchors are the STUMPS and the one ACTIVE bowler / the STRIKER, never
+    /// an arbitrary FindAnyObjectByType result: the old code could pick an
+    /// inactive bowler (standing at a fielder's spot) or the non-striker
+    /// clone, which put the keeper camera inside a player's leg and the
+    /// umpire camera over empty outfield.
     /// </summary>
     void SetupNineCameras()
     {
         // 1. Gather scene coordinates
-        var bowler = FindAnyObjectByType<BowlingManager>(FindObjectsInactive.Include);
-        var batsman = FindAnyObjectByType<PlayerMovement>(FindObjectsInactive.Include);
+        var bowler = FindActiveBowler();
+        var batsman = FindStriker();
+        Transform strikerStumps = FindStrikerStumps();
+        Transform bowlerStumps = FindBowlerStumps();
 
         Vector3 bowlerPos = bowler != null ? bowler.transform.position : new Vector3(2.23f, 0f, -6.93f);
         Vector3 batsmanPos = batsman != null ? batsman.transform.position : new Vector3(-13.3f, 0f, 2.1f);
+        Vector3 strikerStumpsPos = strikerStumps != null ? strikerStumps.position : batsmanPos;
+        Vector3 bowlerStumpsPos = bowlerStumps != null ? bowlerStumps.position : bowlerPos;
         Vector3 pitchCentre = (bowlerPos + batsmanPos) * 0.5f;
 
         Vector3 pitchDir = (batsmanPos - bowlerPos);
@@ -202,10 +211,13 @@ public class CameraSwitcher : MonoBehaviour
         }
 
         // Assign or Build Camera 3: Wicket-Keeper / Stump Cam
+        // Anchored behind the STRIKER'S STUMPS (not the batsman position, which
+        // can be the non-striker clone) and aimed at the batsman, so the
+        // striker frames the shot instead of filling the lens.
         if (stadiumCameras[3] == null)
         {
-            Vector3 pos = batsmanPos + pitchDir * 1.8f + Vector3.up * 0.9f;
-            stadiumCameras[3] = CreateCameraObject("Cam3_WicketKeeperStumps", pos, -pitchDir);
+            Vector3 pos = strikerStumpsPos + pitchDir * 1.8f + Vector3.up * 0.9f;
+            stadiumCameras[3] = CreateCameraObject("Cam3_WicketKeeperStumps", pos, batsmanPos - pos);
         }
 
         // Assign or Build Camera 4: Side-On Pitch View
@@ -223,10 +235,13 @@ public class CameraSwitcher : MonoBehaviour
         }
 
         // Assign or Build Camera 6: Umpire POV
+        // Anchored behind the BOWLER'S-END stumps (the umpire stands there,
+        // not at an arbitrary bowler's position) and aimed down the pitch at
+        // the striker's stumps, so the pitch and the players are in frame.
         if (stadiumCameras[6] == null)
         {
-            Vector3 pos = bowlerPos - pitchDir * 2.0f + Vector3.up * 1.8f;
-            stadiumCameras[6] = CreateCameraObject("Cam6_UmpirePOV", pos, pitchDir);
+            Vector3 pos = bowlerStumpsPos - pitchDir * 2.0f + Vector3.up * 1.8f;
+            stadiumCameras[6] = CreateCameraObject("Cam6_UmpirePOV", pos, strikerStumpsPos - pos);
         }
 
         // Assign or Build Camera 7: High Stadium Spider Cam
@@ -242,6 +257,56 @@ public class CameraSwitcher : MonoBehaviour
             Vector3 pos = pitchCentre - pitchDir * 6.0f - lateralDir * 8.0f + Vector3.up * 2.8f;
             stadiumCameras[8] = CreateCameraObject("Cam8_MidOff45", pos, batsmanPos - pos);
         }
+    }
+
+    /// <summary>The one bowler actually active in the hierarchy (OverManager
+    /// keeps exactly one of the eight bowler instances active). Never an
+    /// inactive bowler and never a fielder/keeper/umpire clone.</summary>
+    BowlingManager FindActiveBowler()
+    {
+        foreach (var bm in FindObjectsByType<BowlingManager>(FindObjectsInactive.Exclude))
+        {
+            if (bm != null && bm.gameObject.activeInHierarchy &&
+                !bm.gameObject.name.StartsWith("Fielder") &&
+                !bm.gameObject.name.StartsWith("Umpire") &&
+                !bm.gameObject.name.StartsWith("WicketKeeper"))
+                return bm;
+        }
+        foreach (var bm in FindObjectsByType<BowlingManager>(FindObjectsInactive.Include))
+        {
+            if (bm != null &&
+                !bm.gameObject.name.StartsWith("Fielder") &&
+                !bm.gameObject.name.StartsWith("Umpire") &&
+                !bm.gameObject.name.StartsWith("WicketKeeper"))
+                return bm;
+        }
+        return null;
+    }
+
+    /// <summary>The striker (the VR player). The non-striker is a visual clone
+    /// of the same model and must never win this lookup.</summary>
+    PlayerMovement FindStriker()
+    {
+        foreach (var p in FindObjectsByType<PlayerMovement>(FindObjectsInactive.Exclude))
+        {
+            if (p != null && !p.gameObject.name.Contains("NonStriker"))
+                return p;
+        }
+        return FindAnyObjectByType<PlayerMovement>(FindObjectsInactive.Include);
+    }
+
+    Transform FindStrikerStumps()
+    {
+        var go = GameObject.Find("stumps batsman side") ?? GameObject.Find("StumpTarget");
+        if (go != null) return go.transform;
+        var stumps = FindAnyObjectByType<PhysicalStumps>();
+        return stumps != null ? stumps.transform : null;
+    }
+
+    Transform FindBowlerStumps()
+    {
+        var go = GameObject.Find("Stumps baller side");
+        return go != null ? go.transform : null;
     }
 
     Camera CreateCameraObject(string name, Vector3 position, Vector3 forwardLook)
