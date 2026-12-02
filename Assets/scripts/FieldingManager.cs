@@ -6,7 +6,7 @@ public class FieldingManager : MonoBehaviour
 {
     float ReactRange => CricketMatchManager.Instance != null
         ? CricketMatchManager.Instance.boundaryRadius
-        : 55f;
+        : 70f;
     readonly List<DynamicFielder> fielders = new List<DynamicFielder>(9);
     DynamicFielder chasingFielder;
     BallHitPhysics trackedBall;

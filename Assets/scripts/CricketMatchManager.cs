@@ -15,8 +15,8 @@ public class CricketMatchManager : MonoBehaviour
     public static CricketMatchManager Instance { get; private set; }
 
     [Header("Boundary")]
-    [Tooltip("Distance from pitch centre counted as the boundary, in metres")]
-    public float boundaryRadius = 55f;
+    [Tooltip("Distance from pitch centre counted as the boundary, in metres. Real-world (Law 19): 70 m, inside the 59.44-82.29 m legal range. Must match the visual ground: RealGroundSize scales the grass disc and boundary ring to this radius.")]
+    public float boundaryRadius = 70f;
 
     [Header("Match Rules")]
     [Min(1)] public int oversPerInnings = 5;
@@ -51,6 +51,12 @@ public class CricketMatchManager : MonoBehaviour
     void Awake()
     {
         Instance = this;
+
+        // Item 7: real-world ground size first — it moves the bowler's-end
+        // stumps to 20.12 m and scales the visual ground to a 70 m boundary
+        // before any Start-phase system reads positions or sizes.
+        RealGroundSize.Ensure();
+
         BuildUI();
 
         // MCC Laws of Cricket Core Systems
@@ -104,6 +110,9 @@ public class CricketMatchManager : MonoBehaviour
             if (b != null) b.transform.localScale = Vector3.one;
         }
 
+        // Provisional pitch centre, recomputed from the stumps below once
+        // they are built. The old bowler/batsman midpoint is NOT the pitch
+        // centre — the scene batsman stands ~11 m off the pitch.
         Vector3 pc = (bowlerPos + batsmanPos) * 0.5f;
         pc.y = 0f;
         PitchCentre = pc;
@@ -153,6 +162,20 @@ public class CricketMatchManager : MonoBehaviour
         catch (System.Exception e)
         {
             Debug.LogError($"CricketMatchManager: stumps build failed: {e.Message}\n{e.StackTrace}");
+        }
+
+        // True pitch centre: midpoint of the two stump sets (20.12 m apart
+        // after RealGroundSize). The boundary is measured from here, so it
+        // must be the real pitch centre, not the bowler/batsman midpoint.
+        if (Stumps != null)
+        {
+            var bowlerStumps = GameObject.Find("Stumps baller side");
+            Vector3 bowlerEnd = bowlerStumps != null
+                ? bowlerStumps.transform.position : bowlerPos;
+            Vector3 truePc = (Stumps.transform.position + bowlerEnd) * 0.5f;
+            truePc.y = 0f;
+            PitchCentre = truePc;
+            Debug.Log($"CricketMatchManager: PitchCentre corrected to {PitchCentre} (midpoint of the stumps).");
         }
 
         try

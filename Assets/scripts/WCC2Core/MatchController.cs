@@ -35,7 +35,7 @@ namespace WCC2.Core
         [Header("Match Settings")]
         [Min(1)] public int totalOvers = 5;
         [Min(1)] public int wicketsPerSide = 10;
-        public float boundaryDistanceMeters = 65f;
+        public float boundaryDistanceMeters = 70f; // Real-world boundary (Law 19); keep in sync with CricketMatchManager.boundaryRadius / RealGroundSize.
 
         [Header("Current Inning Live Scoreboard")]
         public int currentInning = 1;

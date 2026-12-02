@@ -79,7 +79,7 @@ public class VRLobbyManager : MonoBehaviour
     public Transform pavilionAnchor;
 
     [Header("Pavilion location (real-world rule)")]
-    [Tooltip("Minimum distance from the pitch centre to the pavilion, sideways from the pitch. Default 62 m puts it OUTSIDE the 55 m boundary (CricketMatchManager.boundaryRadius). Never place it inside the boundary, and never let it overlap the stadium structure — tune only if it lands inside the stands.")]
+    [Tooltip("Minimum distance from the pitch centre to the pavilion, sideways from the pitch. Default 62 m puts it OUTSIDE the 70 m boundary (CricketMatchManager.boundaryRadius) — the code below raises it to boundary + 7 m = 77 m anyway. Never place it inside the boundary, and never let it overlap the stadium structure — tune only if it lands inside the stands.")]
     public float pavilionSideDistance = 62f;
 
     [Tooltip("True = pavilion on the right side of the pitch when facing the bowler, like a real ground's main pavilion. False = left side.")]
@@ -358,7 +358,7 @@ public class VRLobbyManager : MonoBehaviour
         Vector3 toPitch = -side;
         // Pavilion MUST sit OUTSIDE the boundary, never on the field and
         // never overlapping the stadium structure. The game's boundary is
-        // CricketMatchManager.boundaryRadius (55 m from pitch centre), so
+        // CricketMatchManager.boundaryRadius (70 m from pitch centre), so
         // the pavilion centre is placed at boundary + 7 m clearance: its
         // nearest edge (3 m, half the 6 m pavilion depth) is still 4 m
         // beyond the boundary rope. If no match manager exists yet, fall
