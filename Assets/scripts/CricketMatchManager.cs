@@ -166,12 +166,25 @@ public class CricketMatchManager : MonoBehaviour
         // the scene's static stumps/bails renderers and aligns to their exact
         // crease position. If it fails, fall back to the static wicket so the
         // match still has a visible wicket (the trigger still detects hits).
+        // Pitch direction from the two stump sets (never from the bowler's
+        // position): the wicket must face along the pitch, and the bowler's
+        // scene placement must not rotate it.
+        Vector3 pitchDir = Vector3.forward;
+        var bowlerStumpsForDir = GameObject.Find("Stumps baller side");
+        if (bowlerStumpsForDir != null)
+        {
+            pitchDir = bowlerStumpsForDir.transform.position - pitchWicketPos;
+            pitchDir.y = 0f;
+        }
+        if (pitchDir.sqrMagnitude < 0.01f)
+        {
+            pitchDir = pitchWicketPos - bowlerPos;
+            pitchDir.y = 0f;
+        }
+        if (pitchDir.sqrMagnitude < 0.01f) pitchDir = Vector3.forward;
+        pitchDir.Normalize();
         try
         {
-            Vector3 pitchDir = pitchWicketPos - bowlerPos;
-            pitchDir.y = 0f;
-            if (pitchDir.sqrMagnitude < 0.01f) pitchDir = Vector3.forward;
-            pitchDir.Normalize();
             PhysicalWicket = PhysicalStumps.Build(pitchWicketPos, pitchDir, isStrikerEnd: true);
         }
         catch (System.Exception e)
@@ -189,6 +202,32 @@ public class CricketMatchManager : MonoBehaviour
                 foreach (var r in pitchBails.GetComponentsInChildren<Renderer>(true))
                     r.enabled = true;
             }
+        }
+
+        // Physical wickets at BOTH ends: PhysicalStumps.Build only hides
+        // the striker's-end static stumps, so the bowler's-end static
+        // stumps would stay visible (and oversized) forever. Build the
+        // physical non-striker wicket here and hide the static bowler's-end
+        // stumps the same way. The non-striker wicket faces the striker.
+        try
+        {
+            var bowlerStumpsObj = GameObject.Find("Stumps baller side");
+            if (bowlerStumpsObj != null)
+            {
+                Vector3 bowlerStumpsPos = bowlerStumpsObj.transform.position;
+                PhysicalStumps.Build(bowlerStumpsPos, -pitchDir, isStrikerEnd: false);
+                foreach (var r in bowlerStumpsObj.GetComponentsInChildren<Renderer>(true))
+                    r.enabled = false;
+                Debug.Log($"CricketMatchManager: physical wickets built at both ends (stump height 0.7112 m): striker at {pitchWicketPos}, non-striker at {bowlerStumpsPos}.");
+            }
+            else
+            {
+                Debug.LogWarning("CricketMatchManager: 'Stumps baller side' not found; non-striker physical wicket not built.");
+            }
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogError($"CricketMatchManager: non-striker wicket build failed: {e.Message}\n{e.StackTrace}");
         }
 
         // Item 7: true pitch centre — midpoint of the two stump sets (20.12 m
@@ -678,3 +717,4 @@ public class CricketMatchManager : MonoBehaviour
         return t;
     }
 }
+

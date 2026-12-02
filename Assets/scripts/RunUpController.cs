@@ -23,10 +23,13 @@ public class RunUpController : MonoBehaviour
     /// sits at the BATSMAN end (1.68 m from the striker's stumps) — the
     /// old code pointed the run-up at it, so the bowler ran across the
     /// whole pitch, through the stumps and toward the batsman/non-striker.
-    /// Resolve the delivery point from the pitch geometry instead: the
-    /// bowler's-end crease on the stump line, with the bowler's body
+    /// The delivery point is resolved from the pitch geometry instead:
+    /// the bowler's-end crease on the stump line, with the bowler's body
     /// offset sideways so he passes BESIDE the stumps, never through them.
-    /// Also used as the run-up start (11.5 m behind the crease).
+    /// The run-up START is the bowler's scene (Inspector) placement,
+    /// captured in Awake and never overwritten: wherever the user places
+    /// the Bowler in the scene is where the run-up starts. For a straight
+    /// run-up, place him on the pitch line behind the far stumps.
     /// Assumption (user's "runner up"): this is the bowler's run-up
     /// approach; no separate "runner" object exists in the project.
     /// </summary>
@@ -38,10 +41,29 @@ public class RunUpController : MonoBehaviour
     /// <summary>Minimum clearance of the whole run-up path from any player/stumps, in metres.</summary>
     public float pathClearanceMeters = 0.6f;
 
+    /// <summary>Maximum sideways offset of the delivery point from the stump line, in metres. The bowler delivers from just beside the stumps, never metres wide of the pitch.</summary>
+    public float maxSideOffsetMeters = 1.0f;
+
     bool runUpGeometryResolved;
+
+    // The bowler's scene (Inspector) placement. Captured in Awake before
+    // anything moves the bowler, and never overwritten by the computed
+    // run-up geometry: whatever the user sets in the Inspector stays.
+    Vector3 sceneStartPosition;
+    Quaternion sceneStartRotation;
+    bool scenePlacementCaptured;
 
     void Awake()
     {
+        // Capture the user's Inspector placement first: the run-up always
+        // starts where the bowler sits in the scene. ResolveRunUpGeometry
+        // may only compute the delivery target, never move this start.
+        sceneStartPosition = transform.position;
+        sceneStartRotation = transform.rotation;
+        scenePlacementCaptured = true;
+        startPosition = sceneStartPosition;
+        startRotation = sceneStartRotation;
+
         EnsureCreaseTarget();
         CaptureStartPosition();
     }
@@ -56,9 +78,12 @@ public class RunUpController : MonoBehaviour
     }
 
     /// <summary>
-    /// Resolve the bowler's-end delivery point and run-up start from the
-    /// pitch geometry. Safe to call repeatedly; only recomputes once the
-    /// striker's stumps are known (they are built in
+    /// Resolve the bowler's-end delivery point from the pitch geometry.
+    /// The pitch direction comes from the TWO STUMP SETS (striker's stumps
+    /// -> bowler's stumps), never from the bowler's position. The run-up
+    /// START is the bowler's scene (Inspector) placement, captured in Awake
+    /// — this method must never move it. Safe to call repeatedly; only
+    /// recomputes once the striker's stumps are known (they are built in
     /// CricketMatchManager.Start, i.e. after this Awake).
     /// </summary>
     public void ResolveRunUpGeometry()
@@ -74,45 +99,91 @@ public class RunUpController : MonoBehaviour
         }
         if (strikerStumps == Vector3.zero) return;
 
-        // Pitch direction: stumps -> bowler (the direction of play).
-        Vector3 pitchDir = transform.position - strikerStumps;
-        pitchDir.y = 0f;
-        if (pitchDir.sqrMagnitude < 0.01f)
-        {
-            var bowlerGo = GameObject.Find("Bowler");
-            if (bowlerGo != null) pitchDir = bowlerGo.transform.position - strikerStumps;
-            pitchDir.y = 0f;
-        }
-        if (pitchDir.sqrMagnitude < 0.01f) pitchDir = Vector3.forward;
-        pitchDir.Normalize();
+        // Bowler's-end stumps: the second stump set defines the pitch
+        // direction. Without it, fall back to the old computation below.
+        Vector3 bowlerStumpsPos = Vector3.zero;
+        var bowlerStumpsGo = GameObject.Find("Stumps baller side");
+        if (bowlerStumpsGo != null) bowlerStumpsPos = bowlerStumpsGo.transform.position;
 
+        Vector3 pitchDir = Vector3.forward;
+        Vector3 bowlerEnd = Vector3.zero;
         float pitchLength = pitchLengthMeters;
         if (MCCLawsManager.Instance != null && MCCLawsManager.Instance.pitchLength > 1f)
             pitchLength = MCCLawsManager.Instance.pitchLength;
 
-        // Bowler's-end crease on the stump line, 20.12 m from the striker.
-        Vector3 bowlerEnd = strikerStumps + pitchDir * pitchLength;
-        bowlerEnd.y = 0f;
+        // True when the pitch direction comes from the stump sets: the
+        // run-up then starts at the scene placement. False only when a
+        // stump set cannot be found (fallback below).
+        bool useSceneStart = false;
+        if (bowlerStumpsPos != Vector3.zero)
+        {
+            pitchDir = bowlerStumpsPos - strikerStumps;
+            pitchDir.y = 0f;
+            if (pitchDir.sqrMagnitude >= 0.01f)
+            {
+                pitchDir.Normalize();
+                bowlerEnd = bowlerStumpsPos;
+                bowlerEnd.y = 0f;
+                pitchLength = Vector3.Distance(strikerStumps, bowlerStumpsPos);
+                useSceneStart = true;
+            }
+        }
+        if (!useSceneStart)
+        {
+            // FALLBACK (stump set not found): the old computation — pitch
+            // direction from the bowler's position and a computed run-up
+            // start 11.5 m behind the crease. This is the only path that
+            // may move the run-up start away from the scene placement.
+            pitchDir = transform.position - strikerStumps;
+            pitchDir.y = 0f;
+            if (pitchDir.sqrMagnitude < 0.01f)
+            {
+                var bowlerGo = GameObject.Find("Bowler");
+                if (bowlerGo != null) pitchDir = bowlerGo.transform.position - strikerStumps;
+                pitchDir.y = 0f;
+            }
+            if (pitchDir.sqrMagnitude < 0.01f) pitchDir = Vector3.forward;
+            pitchDir.Normalize();
+
+            bowlerEnd = strikerStumps + pitchDir * pitchLength;
+            bowlerEnd.y = 0f;
+        }
 
         // Sideways axis across the pitch; keep the bowler's body beside
         // the stumps (never on the stump line) so he cannot run through them.
+        // The side comes from the bowler's SCENE placement relative to the
+        // pitch line, so the Inspector decides which side he bowls from.
         Vector3 lateral = Vector3.Cross(Vector3.up, pitchDir).normalized;
-        float sideOffset = Vector3.Dot(transform.position - bowlerEnd, lateral);
+        Vector3 sideReference = (useSceneStart && scenePlacementCaptured) ? sceneStartPosition : transform.position;
+        float sideOffset = Vector3.Dot(sideReference - bowlerEnd, lateral);
         if (Mathf.Abs(sideOffset) < stumpClearanceMeters)
             sideOffset = sideOffset < 0f ? -stumpClearanceMeters : stumpClearanceMeters;
+        else
+            sideOffset = Mathf.Clamp(sideOffset, -maxSideOffsetMeters, maxSideOffsetMeters);
 
         Vector3 deliveryPoint = bowlerEnd + lateral * sideOffset;
         deliveryPoint.y = 0f;
 
-        // Run-up start: 11.5 m straight back down the pitch from the
-        // delivery point, on the same lateral line (no diagonal crossing).
-        Vector3 runUpStart = deliveryPoint - pitchDir * 11.5f;
-        runUpStart.y = 0f;
+        // Run-up start: the bowler's scene placement. Only the fallback
+        // path (no stump set found) computes one 11.5 m behind the crease.
+        Vector3 runUpStart;
+        if (useSceneStart)
+        {
+            runUpStart = scenePlacementCaptured ? sceneStartPosition : transform.position;
+            runUpStart.y = 0f;
+        }
+        else
+        {
+            runUpStart = deliveryPoint - pitchDir * 11.5f;
+            runUpStart.y = 0f;
+        }
 
         // Path-clearance guard: the straight run-up line must stay clear
         // of the striker, the non-striker and the striker's stumps. Shift
-        // the whole line sideways until it does (it normally already does:
+        // the line sideways until it does (it normally already does:
         // the delivery point is a full pitch away from the batsman).
+        // NOTE: the guard never moves the scene run-up start — only the
+        // computed delivery point shifts.
         Vector3 guardShift = Vector3.zero;
         foreach (Vector3 keepOut in KeepOutPoints(strikerStumps))
         {
@@ -128,10 +199,11 @@ public class RunUpController : MonoBehaviour
         }
         if (guardShift.sqrMagnitude > 0.001f)
         {
-            // Shift sideways only, never along the pitch.
+            // Shift sideways only, never along the pitch. The delivery
+            // point shifts; the scene run-up start never moves.
             guardShift = lateral * Vector3.Dot(guardShift, lateral);
-            runUpStart += guardShift;
             deliveryPoint += guardShift;
+            if (!useSceneStart) runUpStart += guardShift;
             Debug.LogWarning($"RunUpController: run-up path shifted sideways by {guardShift.magnitude:F2} m to stay clear of players/stumps.");
         }
 
@@ -145,8 +217,13 @@ public class RunUpController : MonoBehaviour
         targetGo.transform.position = deliveryPoint;
         creaseTarget = targetGo.transform;
 
-        startPosition = runUpStart;
-        startRotation = Quaternion.LookRotation(pitchDir, Vector3.up);
+        // Only the fallback path moves the run-up start; the scene
+        // placement is sacred and stays exactly as the user set it.
+        if (!useSceneStart)
+        {
+            startPosition = runUpStart;
+            startRotation = Quaternion.LookRotation(pitchDir, Vector3.up);
+        }
         runUpGeometryResolved = true;
     }
 
@@ -199,12 +276,22 @@ public class RunUpController : MonoBehaviour
 
     private void CaptureStartPosition()
     {
-        // Prefer the pitch-geometry run-up start (11.5 m behind the
-        // bowler's-end crease, beside the stumps). Only use the scene
-        // position when the geometry cannot be resolved yet.
+        // The scene placement is the run-up start. Capture it here too
+        // in case Awake never ran (bowler inactive at scene load).
+        if (!scenePlacementCaptured)
+        {
+            sceneStartPosition = transform.position;
+            sceneStartRotation = transform.rotation;
+            scenePlacementCaptured = true;
+            startPosition = sceneStartPosition;
+            startRotation = sceneStartRotation;
+        }
+
         ResolveRunUpGeometry();
         if (runUpGeometryResolved) return;
 
+        // Fallback only (pitch geometry unresolvable): use the current
+        // position as the run-up start.
         startPosition = transform.position;
         startRotation = transform.rotation;
 
@@ -281,3 +368,4 @@ public class RunUpController : MonoBehaviour
         isRunning = false;
     }
 }
+
