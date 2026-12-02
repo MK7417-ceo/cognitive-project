@@ -3,17 +3,149 @@ using System.IO;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.SceneManagement;
+using UnityEditor.XR.Management;
+using UnityEditor.XR.Management.Metadata;
+using UnityEditor.XR.OpenXR.Features;
 using UnityEngine;
 using UnityEngine.InputSystem.XR;
 using UnityEngine.XR.Interaction.Toolkit;
 using UnityEngine.XR.Interaction.Toolkit.Interactables;
 using UnityEngine.XR.Interaction.Toolkit.Interactors;
+using UnityEngine.XR.Management;
+using UnityEngine.XR.OpenXR;
+using UnityEngine.XR.OpenXR.Features.Interactions;
 using Unity.XR.CoreUtils;
 
 namespace CricketVR.Editor
 {
     public static class MetaQuestSetupAutomator
     {
+        /// <summary>
+        /// One-click fix for "the headset only mirrors the desktop": enables
+        /// the OpenXR loader for the Standalone (Windows) build target and
+        /// turns on the Oculus Touch Controller Profile, using the same
+        /// public APIs the XR Plug-in Management window uses. Verified
+        /// against com.unity.xr.management 4.5.3 and
+        /// com.unity.xr.openxr 1.14.3 (package sources read, not guessed).
+        ///
+        /// Root cause it fixes: this project had NO XR Plug-in Management
+        /// settings asset at all, so no loader was ever assigned for
+        /// Standalone and Play mode never started an XR display subsystem —
+        /// the game rendered flat on the monitor and the Quest (via Link)
+        /// could only show that flat mirror.
+        ///
+        /// NOTE: the "Meta Quest Support" feature group is Android-only and
+        /// does not apply to PC VR via Link. On Standalone the Touch
+        /// Controller Profile is the interaction profile the Quest Touch
+        /// Plus controllers need (pose + trigger + grip under OpenXR).
+        /// </summary>
+        [MenuItem("Meta Quest/Enable OpenXR for PC VR (Standalone)", false, 0)]
+        public static void EnableOpenXRForPCVR()
+        {
+            if (EditorApplication.isPlaying)
+            {
+                EditorUtility.DisplayDialog("Stop Play Mode First",
+                    "XR Plug-in Management cannot change loaders while Play mode is running.\n\nStop Play, then run this menu item again.", "OK");
+                return;
+            }
+
+            var log = new System.Text.StringBuilder();
+
+            // 1. XR Plug-in Management settings asset (this project had none).
+            var perBuildTarget = FindOrCreateGeneralSettings();
+            if (perBuildTarget == null)
+            {
+                EditorUtility.DisplayDialog("XR Setup Failed",
+                    "Could not create the XR Plug-in Management settings asset.\n\nFallback: open Edit > Project Settings > XR Plug-in Management and tick OpenXR on the Standalone tab by hand.", "OK");
+                return;
+            }
+            log.AppendLine("✓ XR Plug-in Management settings found/created.");
+
+            // 2. Standalone general + manager settings.
+            if (perBuildTarget.SettingsForBuildTarget(BuildTargetGroup.Standalone) == null)
+                perBuildTarget.CreateDefaultSettingsForBuildTarget(BuildTargetGroup.Standalone);
+            if (perBuildTarget.ManagerSettingsForBuildTarget(BuildTargetGroup.Standalone) == null)
+                perBuildTarget.CreateDefaultManagerSettingsForBuildTarget(BuildTargetGroup.Standalone);
+            var managerSettings = perBuildTarget.ManagerSettingsForBuildTarget(BuildTargetGroup.Standalone);
+            log.AppendLine("✓ Standalone XR settings ready.");
+
+            // 3. OpenXR loader for Standalone.
+            const string openXRLoaderType = "UnityEngine.XR.OpenXR.OpenXRLoader";
+            if (!XRPackageMetadataStore.IsLoaderAssigned(openXRLoaderType, BuildTargetGroup.Standalone))
+            {
+                if (!XRPackageMetadataStore.AssignLoader(managerSettings, openXRLoaderType, BuildTargetGroup.Standalone))
+                {
+                    EditorUtility.DisplayDialog("XR Setup Failed",
+                        "Could not assign the OpenXR loader.\n\nFallback: open Edit > Project Settings > XR Plug-in Management > Standalone tab and tick OpenXR by hand.", "OK");
+                    return;
+                }
+                log.AppendLine("✓ OpenXR loader assigned for Standalone.");
+            }
+            else
+            {
+                log.AppendLine("✓ OpenXR loader was already assigned for Standalone.");
+            }
+
+            // 4. Interaction profile: Oculus Touch Controller Profile, so the
+            //    Quest Touch Plus controllers are bound under OpenXR on PC.
+            //    RefreshFeatures creates the OpenXR package settings (and the
+            //    per-target OpenXRSettings) if they do not exist yet.
+            FeatureHelpers.RefreshFeatures(BuildTargetGroup.Standalone);
+            var touchProfile = OpenXRSettings.Instance != null
+                ? OpenXRSettings.Instance.GetFeature<OculusTouchControllerProfile>()
+                : null;
+            if (touchProfile != null && !touchProfile.enabled)
+            {
+                touchProfile.enabled = true;
+                EditorUtility.SetDirty(touchProfile);
+                log.AppendLine("✓ Oculus Touch Controller Profile enabled.");
+            }
+            else if (touchProfile != null)
+            {
+                log.AppendLine("✓ Oculus Touch Controller Profile was already enabled.");
+            }
+            else
+            {
+                log.AppendLine("! Oculus Touch Controller Profile not found — open Edit > Project Settings > XR Plug-in Management > OpenXR and tick it by hand.");
+            }
+
+            // 5. Stereo rendering for the headset.
+            PlayerSettings.stereoRenderingPath = StereoRenderingPath.SinglePass;
+
+            AssetDatabase.SaveAssets();
+
+            log.AppendLine();
+            log.AppendLine("NEXT: start Meta Quest Link (or Air Link) on the PC, put the headset on, then press Play in Unity. The game should now open INSIDE the headset in stereo VR. If it still shows a flat mirror, check the Console for the [MetaQuestVR] VR status line — it says exactly what is missing.");
+            Debug.Log("[MetaQuest Setup] OpenXR for PC VR:\n" + log);
+            EditorUtility.DisplayDialog("OpenXR Enabled for PC VR", log.ToString(), "Ready to Play");
+        }
+
+        private static XRGeneralSettingsPerBuildTarget FindOrCreateGeneralSettings()
+        {
+            if (EditorBuildSettings.TryGetConfigObject<XRGeneralSettingsPerBuildTarget>(XRGeneralSettings.k_SettingsKey, out var fromConfig) && fromConfig != null)
+                return fromConfig;
+
+            string[] guids = AssetDatabase.FindAssets("t:XRGeneralSettingsPerBuildTarget");
+            if (guids.Length > 0)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guids[0]);
+                var found = AssetDatabase.LoadAssetAtPath<XRGeneralSettingsPerBuildTarget>(path);
+                if (found != null)
+                {
+                    EditorBuildSettings.AddConfigObject(XRGeneralSettings.k_SettingsKey, found, true);
+                    return found;
+                }
+            }
+
+            if (!AssetDatabase.IsValidFolder("Assets/XR"))
+                AssetDatabase.CreateFolder("Assets", "XR");
+            var created = ScriptableObject.CreateInstance<XRGeneralSettingsPerBuildTarget>();
+            AssetDatabase.CreateAsset(created, "Assets/XR/XRGeneralSettingsPerBuildTarget.asset");
+            EditorBuildSettings.AddConfigObject(XRGeneralSettings.k_SettingsKey, created, true);
+            AssetDatabase.SaveAssets();
+            return created;
+        }
+
         [MenuItem("Meta Quest/Configure Project for Meta Quest 3 & 3S (One-Click)", false, 1)]
         public static void ConfigureForMetaQuest()
         {
@@ -55,6 +187,12 @@ namespace CricketVR.Editor
         {
             string checklist =
                 "=== META QUEST 3 / 3S ZERO-GAP CONNECTION CHECKLIST ===\n\n" +
+                "0. FIRST TIME ONLY — enable XR in the project (otherwise the headset only mirrors the desktop):\n" +
+                "   - In Unity (NOT in Play mode): Meta Quest menu -> 'Enable OpenXR for PC VR (Standalone)'.\n" +
+                "   - It assigns the OpenXR loader + Oculus Touch Controller Profile. If it reports a failure,\n" +
+                "     open Edit -> Project Settings -> XR Plug-in Management -> Standalone tab and tick OpenXR by hand.\n" +
+                "   - After Play starts, the Console must show: [MetaQuestVR] VR status: IMMERSIVE VR RUNNING.\n" +
+                "     If it says DESKTOP MIRROR ONLY, the loader step above was skipped.\n\n" +
                 "1. PC VR (Meta Quest Link / Air Link / Virtual Desktop):\n" +
                 "   - Connect Quest 3 / 3S to PC via USB-C 3.0 cable or 5GHz Wi-Fi (Air Link).\n" +
                 "   - Open Meta Quest Link desktop app on PC (Settings -> General -> OpenXR Runtime = Active).\n" +

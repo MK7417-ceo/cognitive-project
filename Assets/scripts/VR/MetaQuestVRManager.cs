@@ -1,12 +1,17 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.XR;
 using UnityEngine.XR;
 using UnityEngine.XR.Interaction.Toolkit;
 using UnityEngine.XR.Interaction.Toolkit.Interactables;
 using UnityEngine.XR.Interaction.Toolkit.Interactors;
+using UnityEngine.XR.Interaction.Toolkit.Interactors.Visuals;
+using UnityEngine.XR.Interaction.Toolkit.Inputs.Readers;
+using UnityEngine.XR.Interaction.Toolkit.UI;
+using UnityEngine.XR.Management;
 using Unity.XR.CoreUtils;
 
 /// <summary>
@@ -42,6 +47,18 @@ public class MetaQuestVRManager : MonoBehaviour
     private XRDirectInteractor rightDirectInteractor;
     private XRInteractionManager interactionManager;
 
+    /// <summary>
+    /// True once an XR display subsystem is actually running (immersive VR,
+    /// not a flat desktop mirror). Other systems (CameraSwitcher) read this
+    /// to stay on the VR camera while the headset is active.
+    /// </summary>
+    public static bool IsImmersiveVRActive { get; private set; }
+
+    private string lastReadinessVerdict;
+    private float readinessCheckTimer;
+    private bool xrUIInputInstalled;
+    private bool wasImmersiveVRActive;
+
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void AutoInitializeVR()
     {
@@ -69,12 +86,26 @@ public class MetaQuestVRManager : MonoBehaviour
         SetupControllers();
         SetupCricketBatInteraction();
         ApplyQuest3Optimizations();
-        AlignPlayerToCrease();
+        // NOTE: do NOT align to the crease here. The lobby owns the rig
+        // position until the match starts: the player starts INSIDE the
+        // pavilion, and aligning here used to teleport them to the pitch
+        // while the Auth/Lobby panel sat 62 m away, unreachable.
+        // VRLobbyManager.StartBowling calls AlignPlayerToCrease() instead.
+        LogVRReadiness();
     }
 
     private void Update()
     {
         HandleRecenterInput();
+
+        // XR subsystems can finish initializing after the first frame, so
+        // re-check once a second and log only when the verdict changes.
+        readinessCheckTimer += Time.unscaledDeltaTime;
+        if (readinessCheckTimer >= 1f)
+        {
+            readinessCheckTimer = 0f;
+            LogVRReadiness();
+        }
     }
 
     #region XR Origin & Controller Hierarchy Setup
@@ -125,8 +156,20 @@ public class MetaQuestVRManager : MonoBehaviour
             xrOrigin.Camera = vrCamera;
         }
 
-        // Position XR Origin directly at the batsman crease
-        AlignPlayerToCrease();
+        // Roomscale floor tracking: the headset reports the player's real
+        // height above the floor (~1.65 m). The scene rig used Device mode
+        // with a 1.1176 m CameraYOffset on top of the origin's own 1.4487 m
+        // height, which stacked the eyes to ~2.5 m. Floor mode zeroes the
+        // offset and takes the height from the headset instead.
+        xrOrigin.RequestedTrackingOriginMode = XROrigin.TrackingOriginMode.Floor;
+        xrOrigin.CameraYOffset = 0f;
+
+        // The rig stands ON the floor. Keep XZ exactly where it is (the
+        // lobby already put the rig in the pavilion); only drop it to
+        // ground level.
+        Vector3 originPos = xrOrigin.transform.position;
+        originPos.y = 0f;
+        xrOrigin.transform.position = originPos;
     }
 
     private void SetupControllers()
@@ -176,8 +219,38 @@ public class MetaQuestVRManager : MonoBehaviour
         sphere.isTrigger = true;
         sphere.radius = 0.12f;
 
+        // Grip = hold the bat. The default XRI select input has no binding
+        // (this project has no input action asset), so without this the
+        // grip could never grab anything.
+        direct.selectInput = CreateButtonReader(isLeft, "gripPressed", "grip");
+
         if (isLeft) leftDirectInteractor = direct;
         else rightDirectInteractor = direct;
+
+        // Ray interactor: points at the WorldSpace lobby panels so the
+        // player can press Guest / Walk Out while wearing the headset.
+        // Trigger = click. Without this the pavilion buttons are only
+        // clickable with a mouse.
+        var ray = controllerObj.GetComponent<XRRayInteractor>() ?? controllerObj.AddComponent<XRRayInteractor>();
+        ray.selectInput = CreateButtonReader(isLeft, "triggerPressed", "trigger");
+        ray.enableUIInteraction = true;
+        ray.maxRaycastDistance = 30f;
+
+        // Visible ray. XRInteractorLineVisual finds the ray interactor and
+        // the LineRenderer on this same GameObject by itself — but it only
+        // GETS a LineRenderer, it never adds one, so add it here first.
+        var line = controllerObj.GetComponent<LineRenderer>() ?? controllerObj.AddComponent<LineRenderer>();
+        line.useWorldSpace = false;
+        line.positionCount = 2;
+        line.startWidth = 0.01f;
+        line.endWidth = 0.01f;
+        if (line.sharedMaterial == null)
+        {
+            var mat = new Material(Shader.Find("Sprites/Default"));
+            mat.color = isLeft ? new Color(0.2f, 0.6f, 1f, 0.8f) : new Color(1f, 0.4f, 0.2f, 0.8f);
+            line.sharedMaterial = mat;
+        }
+        controllerObj.GetComponent<XRInteractorLineVisual>() ?? controllerObj.AddComponent<XRInteractorLineVisual>();
 
         // Visual controller palm indicator
         Transform visual = controllerObj.transform.Find("ControllerVisual");
@@ -198,6 +271,20 @@ public class MetaQuestVRManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Builds an XRI button reader bound directly to a controller button.
+    /// The project has no input action asset, so the default XRI readers
+    /// (InputActionReference mode, no reference assigned) would never fire.
+    /// </summary>
+    private static XRInputButtonReader CreateButtonReader(bool isLeft, string buttonPressed, string buttonValue)
+    {
+        string hand = isLeft ? "LeftHand" : "RightHand";
+        var reader = new XRInputButtonReader("Select", inputSourceMode: XRInputButtonReader.InputSourceMode.InputAction);
+        reader.inputActionPerformed = new InputAction("Select", InputActionType.Button, $"<XRController>{{{hand}}}/{buttonPressed}");
+        reader.inputActionValue = new InputAction("Select Value", InputActionType.Value, $"<XRController>{{{hand}}}/{buttonValue}");
+        return reader;
+    }
+
     private void ConfigureCameraTrackedPose(TrackedPoseDriver tpd)
     {
         tpd.trackingType = TrackedPoseDriver.TrackingType.RotationAndPosition;
@@ -213,6 +300,83 @@ public class MetaQuestVRManager : MonoBehaviour
         tpd.updateType = TrackedPoseDriver.UpdateType.UpdateAndBeforeRender;
         tpd.positionInput = new InputActionProperty(new InputAction("Position", InputActionType.Value, $"<XRController>{{{hand}}}/devicePosition"));
         tpd.rotationInput = new InputActionProperty(new InputAction("Rotation", InputActionType.Value, $"<XRController>{{{hand}}}/deviceRotation"));
+    }
+
+    #endregion
+
+    #region VR readiness diagnostics
+
+    /// <summary>
+    /// Logs a one-line verdict about whether immersive VR is actually
+    /// running. This is the difference between "the headset shows the game
+    /// in VR" and "the headset shows a flat desktop mirror": without an XR
+    /// loader (Project Settings &gt; XR Plug-in Management) no XR display
+    /// subsystem ever starts, and until now that failed silently. The
+    /// verdict is re-checked once a second and logged only when it changes.
+    /// </summary>
+    private void LogVRReadiness()
+    {
+        var displays = new List<XRDisplaySubsystem>();
+        SubsystemManager.GetSubsystems(displays);
+        bool displayRunning = false;
+        foreach (var d in displays)
+        {
+            if (d != null && d.running) { displayRunning = true; break; }
+        }
+
+        string loaderName = "NONE";
+        var generalSettings = XRGeneralSettings.Instance;
+        if (generalSettings != null && generalSettings.Manager != null && generalSettings.Manager.activeLoader != null)
+            loaderName = generalSettings.Manager.activeLoader.name;
+
+        var head = InputDevices.GetDeviceAtXRNode(XRNode.Head);
+        var left = InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
+        var right = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
+
+        IsImmersiveVRActive = displayRunning && head.isValid;
+
+        string verdict = IsImmersiveVRActive
+            ? "IMMERSIVE VR RUNNING"
+            : "DESKTOP MIRROR ONLY (no XR display running)";
+        string line = $"[MetaQuestVR] VR status: {verdict} | loader={loaderName} | displayRunning={displayRunning} | HMD={head.isValid} | leftController={left.isValid} | rightController={right.isValid}";
+        if (line != lastReadinessVerdict)
+        {
+            lastReadinessVerdict = line;
+            Debug.Log(line);
+            if (!IsImmersiveVRActive)
+            {
+                Debug.LogWarning("[MetaQuestVR] XR is NOT initialized. In Unity: Meta Quest menu > 'Enable OpenXR for PC VR (Standalone)', then press Play with Meta Quest Link running. Until then the headset only mirrors the desktop view.");
+            }
+        }
+
+        // When VR comes alive mid-session, make sure the headset is looking
+        // through the VR batsman camera, not a flat stadium camera.
+        if (IsImmersiveVRActive && !wasImmersiveVRActive && CameraSwitcher.Instance != null)
+            CameraSwitcher.Instance.ActivateCamera(0);
+        wasImmersiveVRActive = IsImmersiveVRActive;
+
+        if (IsImmersiveVRActive && !xrUIInputInstalled)
+            SetupXRUIInput();
+    }
+
+    /// <summary>
+    /// Swaps the scene EventSystem's input module for XRI's XRUIInputModule
+    /// once XR is actually running, so controller rays can click the
+    /// WorldSpace lobby buttons. XRUIInputModule also forwards mouse input,
+    /// so the PC fallback keeps working. Only done when XR is running: on a
+    /// PC without a headset the existing module stays untouched.
+    /// </summary>
+    private void SetupXRUIInput()
+    {
+        var eventSystem = FindFirstObjectByType<EventSystem>();
+        if (eventSystem == null) return;
+        if (eventSystem.GetComponent<XRUIInputModule>() != null) { xrUIInputInstalled = true; return; }
+
+        var oldModule = eventSystem.GetComponent<UnityEngine.InputSystem.UI.InputSystemUIInputModule>();
+        if (oldModule != null) oldModule.enabled = false;
+        eventSystem.gameObject.AddComponent<XRUIInputModule>();
+        xrUIInputInstalled = true;
+        Debug.Log("[MetaQuestVR] XRUIInputModule installed: controller rays can now click lobby buttons.");
     }
 
     #endregion
