@@ -84,13 +84,16 @@ public class MCCLawsManager : MonoBehaviour
 
     /// <summary>
     /// Law 22: Wide Ball Evaluation (Law 22.1).
-    /// Checks lateral deviation from middle stump line at the popping crease.
+    /// Checks lateral deviation at the popping crease against the
+    /// reference point passed in. Callers pass the BATSMAN's guard
+    /// position, so the wide lines move with the striker (Law 22 judges
+    /// a wide against the batsman, not a fixed distance from the stumps).
     /// </summary>
-    public bool CheckWideBall(Vector3 ballPosAtCrease, Vector3 middleStumpPos, Vector3 lateralDir, bool isRightHandedStriker, bool touchedBatOrPad)
+    public bool CheckWideBall(Vector3 ballPosAtCrease, Vector3 wideReferencePos, Vector3 lateralDir, bool isRightHandedStriker, bool touchedBatOrPad)
     {
         if (touchedBatOrPad) return false; // Law 22.4.2: Not wide if ball touches bat or person
 
-        Vector3 offset = ballPosAtCrease - middleStumpPos;
+        Vector3 offset = ballPosAtCrease - wideReferencePos;
         float lateralOffset = Vector3.Dot(offset, lateralDir); // Positive = off-side (for RHB)
 
         if (isRightHandedStriker)

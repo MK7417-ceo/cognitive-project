@@ -545,6 +545,14 @@ public class BallHitPhysics : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Law 22 (Wide), judged against the BATSMAN, not a fixed distance
+    /// from the stumps: the wide lines move with the striker's guard
+    /// position. A ball passing outside the striker's reach at the
+    /// popping crease is a Wide (1 run + extra ball); a ball on a normal
+    /// line and length is never wide just because the stumps are elsewhere.
+    /// Adjudicated once, when the ball passes the wicket line.
+    /// </summary>
     void CheckForWide()
     {
         var match = CricketMatchManager.Instance;
@@ -561,8 +569,38 @@ public class BallHitPhysics : MonoBehaviour
         if (Vector3.Dot(fromWicket, direction) < 0f) return;
 
         adjudicatedWide = true;
-        Vector3 lateralOffset = fromWicket - direction * Vector3.Dot(fromWicket, direction);
-        if (lateralOffset.magnitude < 1.25f) return;
+
+        // Lateral axis across the pitch, from the delivery direction.
+        Vector3 lateralDir = Vector3.Cross(Vector3.up, direction).normalized;
+        // The striker's guard position is the wide-line reference (Law 22):
+        // the VR player (XR Origin) when present, else the scene striker,
+        // else 0.6 m in front of the stumps toward the bowler.
+        Vector3 strikerPos = GetStrikerGuardPosition();
+
+        bool isWide;
+        if (MCCLawsManager.Instance != null)
+        {
+            // MCCLawsManager measures the offset from the reference point
+            // passed in: passing the batsman makes the call batsman-relative.
+            // A ball that touched bat or pad is never wide (Law 22.4.2).
+            isWide = MCCLawsManager.Instance.CheckWideBall(
+                transform.position, strikerPos, lateralDir, true, touchedBat);
+        }
+        else
+        {
+            // Same margins as MCC Law 22 (0.89 m off side, 0.35 m leg side),
+            // measured from the batsman when the laws manager is absent.
+            float lateral = Vector3.Dot(transform.position - strikerPos, lateralDir);
+            isWide = !touchedBat && (lateral > 0.89f || lateral < -0.35f);
+            if (isWide && match != null)
+                match.ShowMessage("WIDE BALL", Color.yellow);
+        }
+
+        if (!isWide)
+        {
+            Debug.Log("BallHitPhysics: ball inside the batsman's wide lines, not a wide.");
+            return;
+        }
 
         State = BallState.Dead;
         if (rb != null)
@@ -573,8 +611,54 @@ public class BallHitPhysics : MonoBehaviour
         }
         lifeTimer = 1.5f;
         Resolve(CricketMatchManager.DeliveryResult.Wide);
-        match.ShowMessage("WIDE BALL", Color.yellow);
-        Debug.Log("BallHitPhysics: wide ball called outside the wicket line.");
+        Debug.Log($"BallHitPhysics: wide ball called against the batsman at {strikerPos} (Law 22).");
+    }
+
+    /// <summary>
+    /// Where the striker is standing his guard, in world space. The VR
+    /// player IS the striker, so the XR Origin is the first choice; the
+    /// scene striker model is the fallback on PC without a headset.
+    /// </summary>
+    Vector3 GetStrikerGuardPosition()
+    {
+        var match = CricketMatchManager.Instance;
+
+        // 1) VR player (XR Origin sits at the batting crease).
+        var xrGo = GameObject.Find("XR Origin (VR)");
+        if (xrGo != null)
+        {
+            Vector3 p = xrGo.transform.position;
+            p.y = 0f;
+            return p;
+        }
+
+        // 2) Scene striker model (not the non-striker clone).
+        foreach (var pm in FindObjectsByType<PlayerMovement>(FindObjectsInactive.Include))
+        {
+            if (pm != null && !pm.gameObject.name.Contains("NonStriker"))
+            {
+                Vector3 p = pm.transform.position;
+                p.y = 0f;
+                return p;
+            }
+        }
+
+        // 3) Fallback: 0.6 m in front of the striker's stumps, toward the bowler.
+        if (match != null && match.Stumps != null)
+        {
+            Vector3 stumpsPos = match.Stumps.transform.position;
+            var bowler = FindAnyObjectByType<BowlingManager>();
+            Vector3 towardBowler = bowler != null
+                ? (bowler.transform.position - stumpsPos)
+                : Vector3.back;
+            towardBowler.y = 0f;
+            if (towardBowler.sqrMagnitude < 0.01f) towardBowler = Vector3.back;
+            Vector3 p = stumpsPos + towardBowler.normalized * 0.6f;
+            p.y = 0f;
+            return p;
+        }
+
+        return transform.position;
     }
 
     void Resolve(CricketMatchManager.DeliveryResult result)
