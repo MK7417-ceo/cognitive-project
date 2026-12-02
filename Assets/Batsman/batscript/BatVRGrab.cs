@@ -56,12 +56,23 @@ public class BatVRGrab : MonoBehaviour
 
     private void OnBatReleased(SelectExitEventArgs args)
     {
-        // When not held by any VR hand, re-parent to the batsman hand stance
-        if (grab != null && !grab.isSelected && defaultHolder != null)
+        // When not held by any VR hand, snap back to where the bat belongs:
+        // the tracked VR right hand when a headset is present, otherwise the
+        // scene batsman's BatHolder (PC fallback). FixBatAndAttachToHand
+        // re-does the scale/stance pose for that holder.
+        if (grab != null && !grab.isSelected)
         {
-            transform.SetParent(defaultHolder, false);
-            transform.localPosition = Vector3.zero;
-            transform.localRotation = Quaternion.identity;
+            var snap = FindFirstObjectByType<SnapSceneBatToHand>();
+            if (snap != null)
+            {
+                snap.FixBatAndAttachToHand();
+            }
+            else if (defaultHolder != null)
+            {
+                transform.SetParent(defaultHolder, false);
+                transform.localPosition = Vector3.zero;
+                transform.localRotation = Quaternion.identity;
+            }
         }
     }
 }

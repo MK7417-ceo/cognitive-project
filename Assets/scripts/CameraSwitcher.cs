@@ -1,5 +1,6 @@
 using UnityEngine;
 using System.Collections.Generic;
+using UnityEngine.XR;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
 #endif
@@ -112,6 +113,16 @@ public class CameraSwitcher : MonoBehaviour
         if (stadiumCameras == null || stadiumCameras.Length < 9) return;
 
         index = Mathf.Clamp(index, 0, 8);
+
+        // In immersive VR the headset must stay on the VR batsman camera
+        // (index 0). Switching to a flat stadium camera would show a
+        // non-VR view inside the headset. Key 1 still returns to VR.
+        if (index != 0 && IsImmersiveVRActive())
+        {
+            Debug.Log("[CameraSwitcher] Camera switch ignored in immersive VR: headset stays on the VR batsman camera (CAM 1).");
+            return;
+        }
+
         currentCamIndex = index;
 
         for (int i = 0; i < stadiumCameras.Length; i++)
@@ -337,5 +348,17 @@ public class CameraSwitcher : MonoBehaviour
         if (currentCamIndex >= 0 && currentCamIndex < cameraNames.Length)
             return cameraNames[currentCamIndex];
         return "Camera";
+    }
+
+    /// <summary>True while an XR display subsystem is running (immersive VR).</summary>
+    public static bool IsImmersiveVRActive()
+    {
+        var displays = new List<XRDisplaySubsystem>();
+        SubsystemManager.GetSubsystems(displays);
+        foreach (var d in displays)
+        {
+            if (d != null && d.running) return true;
+        }
+        return false;
     }
 }

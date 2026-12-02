@@ -154,6 +154,9 @@ public sealed class BattingRunController : MonoBehaviour
 
     void SetStrikerControls(bool enabledState)
     {
+        // Item 5: the scene batsman is hidden — its keyboard input must never
+        // come back on, or A/D would drift the hidden model across the crease.
+        if (enabledState && VRBatsmanVisibility.IsSceneBatsmanHidden) enabledState = false;
         if (strikerControls != null) strikerControls.enabled = enabledState;
         if (nonStrikerControls != null) nonStrikerControls.enabled = !enabledState;
     }

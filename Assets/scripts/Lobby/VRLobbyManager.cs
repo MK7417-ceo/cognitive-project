@@ -79,7 +79,7 @@ public class VRLobbyManager : MonoBehaviour
     public Transform pavilionAnchor;
 
     [Header("Pavilion location (real-world rule)")]
-    [Tooltip("Minimum distance from the pitch centre to the pavilion, sideways from the pitch. Default 62 m puts it OUTSIDE the 55 m boundary (CricketMatchManager.boundaryRadius). Never place it inside the boundary, and never let it overlap the stadium structure — tune only if it lands inside the stands.")]
+    [Tooltip("Minimum distance from the pitch centre to the pavilion, sideways from the pitch. Default 62 m puts it OUTSIDE the 70 m boundary (CricketMatchManager.boundaryRadius) — the code below raises it to boundary + 7 m = 77 m anyway. Never place it inside the boundary, and never let it overlap the stadium structure — tune only if it lands inside the stands.")]
     public float pavilionSideDistance = 62f;
 
     [Tooltip("True = pavilion on the right side of the pitch when facing the bowler, like a real ground's main pavilion. False = left side.")]
@@ -178,6 +178,13 @@ public class VRLobbyManager : MonoBehaviour
         // CollectBowlers();
         Time.timeScale = 1f;
         RestorePlayerRigToMatch();
+
+        // The saved rig spot is the scene XR Origin position, which is NOT
+        // the batsman spot (it sits metres off the pitch, off the bowling
+        // line). The VR manager knows the true stance: 1.2 m in front of
+        // the striker's stumps, facing the bowler.
+        if (MetaQuestVRManager.Instance != null)
+            MetaQuestVRManager.Instance.AlignPlayerToCrease();
         foreach (var b in bowlers)
         {
             if (b != null) b.gameObject.SetActive(true);
@@ -296,9 +303,10 @@ public class VRLobbyManager : MonoBehaviour
         Vector3 pos = pavilionPos;
         if (RigIsXROrigin())
         {
-            // Keep the rig's own height (its camera offset adds eye
-            // height on top). Only the horizontal position changes.
-            pos.y = playerRig.position.y;
+            // An XR Origin stands ON the floor (y = ground): the headset
+            // reports the player's real eye height above it. Keeping the
+            // scene rig's 1.4487 m height would float the player.
+            pos.y = pavilionGroundY;
         }
         else
         {
@@ -358,7 +366,7 @@ public class VRLobbyManager : MonoBehaviour
         Vector3 toPitch = -side;
         // Pavilion MUST sit OUTSIDE the boundary, never on the field and
         // never overlapping the stadium structure. The game's boundary is
-        // CricketMatchManager.boundaryRadius (55 m from pitch centre), so
+        // CricketMatchManager.boundaryRadius (70 m from pitch centre), so
         // the pavilion centre is placed at boundary + 7 m clearance: its
         // nearest edge (3 m, half the 6 m pavilion depth) is still 4 m
         // beyond the boundary rope. If no match manager exists yet, fall

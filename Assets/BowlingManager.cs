@@ -107,6 +107,15 @@ public class BowlingManager : MonoBehaviour
         runUpStartPos = transform.position;
         runUpStartRot = transform.rotation;
 
+        // Item 9: keep the bowler's feet on the ground. The FBX model's feet
+        // sit a few cm above the root origin in model space and nothing ever
+        // measured or corrected that offset after the scale normalizer runs,
+        // so the bowler floated slightly above the ground through the run-up
+        // and delivery. BowlerGrounding measures the real lowest point and
+        // holds it at y = 0 (see Assets/scripts/BowlerGrounding.cs).
+        if (GetComponent<BowlerGrounding>() == null)
+            gameObject.AddComponent<BowlerGrounding>();
+
         currentBowler = bowlerOrder[bowlerIndex];
         UpdateBowlingStyleUI();
 
@@ -298,6 +307,29 @@ public class BowlingManager : MonoBehaviour
     {
         if (variations.Count == 0) return null;
 
+        // Adaptive bias (item 12): at high difficulty, prefer deceptive
+        // variations (googly/bouncer/yorker) half the time; at low
+        // difficulty, prefer straight variations. Falls back to random
+        // if no such variation exists.
+        if ((AdaptiveDifficulty.Level >= 4 || AdaptiveDifficulty.Level <= 2) && Random.value < 0.5f)
+        {
+            bool wantDeceptive = AdaptiveDifficulty.Level >= 4;
+            var matches = new List<BallVariation>();
+            foreach (var v in variations)
+            {
+                if (v == null) continue;
+                string n = (v.name ?? "").ToLowerInvariant();
+                bool deceptive = n.Contains("googly") || n.Contains("bouncer") || n.Contains("yorker") || n.Contains("doosra");
+                if (deceptive == wantDeceptive) matches.Add(v);
+            }
+            if (matches.Count > 0)
+            {
+                var picked = matches[Random.Range(0, matches.Count)];
+                lastIndex = variations.IndexOf(picked);
+                return picked;
+            }
+        }
+
         int idx = Random.Range(0, variations.Count);
         if (idx == lastIndex && variations.Count > 1)
             idx = (idx + 1) % variations.Count;
@@ -412,11 +444,15 @@ public class BowlingManager : MonoBehaviour
             return;
         }
 
+        // Adaptive pace + swing (item 12): difficulty level scales the
+        // delivery actually bowled, not just the label. Level 1 is
+        // slower/easier, level 5 is faster with more swing/spin
+        // (see AdaptiveDifficulty).
         ballThrower.Launch(
             activeSpawn.position,
             v.targetPoint.position,
-            v.timeToTarget,
-            finalSwing,
+            v.timeToTarget * AdaptiveDifficulty.TimeScale,
+            finalSwing * AdaptiveDifficulty.SwingScale,
             v.spinTorque
         );
 

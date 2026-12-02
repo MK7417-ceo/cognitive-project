@@ -94,7 +94,10 @@ public class PhysicalStumps : MonoBehaviour
             if (col != null) col.isTrigger = false;
 
             var rb = stump.AddComponent<Rigidbody>();
-            rb.mass = 1.2f;
+            // Item 6: a real stump weighs ~0.30 kg (0.7112 m of willow,
+            // 0.035-0.038 m diameter, willow density ~450 kg/m3). 1.2 kg was
+            // ~4x too heavy, so a hit ball barely moved the stumps.
+            rb.mass = RealWorldPhysics.RealStumpMassKg;
             rb.isKinematic = true; // Firmly in ground until dislodged
             rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
 
@@ -121,7 +124,7 @@ public class PhysicalStumps : MonoBehaviour
 
             bail.GetComponent<Renderer>().sharedMaterial = woodMat;
             var rb = bail.AddComponent<Rigidbody>();
-            rb.mass = 0.05f;
+            rb.mass = RealWorldPhysics.RealBailMassKg; // real bail ~0.03-0.05 kg
             rb.isKinematic = true;
 
             bails[b] = bail;
@@ -245,6 +248,22 @@ public class StumpHitDetector : MonoBehaviour
         // 1. Struck by cricket ball
         if (collision.gameObject.name.ToLower().Contains("ball") || collision.gameObject.GetComponent<BallHitPhysics>() != null)
         {
+            var ballPhysics = collision.gameObject.GetComponent<BallHitPhysics>();
+            if (ballPhysics != null)
+            {
+                // Only a live delivery (or a ball the batsman hit back onto
+                // his own stumps — "played on", Law 32.1.1) breaks the
+                // wicket. A dead ball rolling into the stumps does not.
+                if (ballPhysics.State == BallHitPhysics.BallState.Dead) return;
+                // Law 32.1.2: ball that touched another player/umpire first
+                // is not a bowled dismissal — leave the stumps standing.
+                if (ballPhysics.TouchedOtherPlayer) return;
+                // Resolve the dismissal through the ball (trigger zone is the
+                // primary path; this solid hit is the second path, and the
+                // call is a no-op if the trigger already resolved it).
+                // KnockDown below breaks the wicket visually either way.
+                ballPhysics.TryBowledFromStumpHit(collision.GetContact(0).point, collision.relativeVelocity);
+            }
             Vector3 vel = collision.relativeVelocity;
             parentWicket.BreakWicket(collision.GetContact(0).point, vel, false);
             return;

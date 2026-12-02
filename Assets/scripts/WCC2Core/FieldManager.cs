@@ -24,6 +24,28 @@ namespace WCC2.Core
 
         private readonly List<AIFielderController> activeFielders = new List<AIFielderController>(9);
         private AIFielderController chasingFielder;
+        private BallHitPhysics chaseBall;
+
+        /// <summary>
+        /// True while one fielder is committed to chasing a ball. Item 13:
+        /// the legacy FieldingManager checks this and yields, so exactly one
+        /// fielder in the whole match chases any given ball.
+        /// </summary>
+        public bool HasActiveChase => chasingFielder != null && chasingFielder.IsChasing;
+
+        private void Update()
+        {
+            // The ball can be resolved by someone else while our chaser is
+            // still running (keeper catch, legacy fielder pickup, boundary).
+            // Call him off instead of letting him sprint at a dead ball.
+            if (chaseBall != null && chaseBall.State == BallHitPhysics.BallState.Dead
+                && chasingFielder != null
+                && chasingFielder.CurrentState == FielderActionState.SprintingToBall)
+            {
+                Debug.Log("[FieldManager] Ball resolved by another fielder; recalling the chaser.");
+                ClearChase();
+            }
+        }
 
         private void Start()
         {
@@ -123,10 +145,30 @@ namespace WCC2.Core
 
         /// <summary>
         /// Selects the closest fielder and dispatches them to intercept the moving ball.
+        /// Item 13: exactly ONE fielder is ever dispatched per ball. A second
+        /// dispatch while a chase is running is ignored, and only fielders
+        /// standing ready at their posts are candidates — a fielder already
+        /// sprinting, throwing or returning home is never sent again.
         /// </summary>
         public void DispatchFielders(Vector3 ballCurrentPos, Vector3 ballVelocity)
         {
+            DispatchFielders(ballCurrentPos, ballVelocity, null);
+        }
+
+        /// <summary>
+        /// Same as DispatchFielders, but the live ball is carried along so the
+        /// chasing fielder ends the chase with a real pickup (item 13: the
+        /// same fielder must catch/pick up the ball, not just run at it).
+        /// </summary>
+        public void DispatchFielders(Vector3 ballCurrentPos, Vector3 ballVelocity, BallHitPhysics ball)
+        {
             if (activeFielders.Count == 0) return;
+
+            // One chase per ball: if a fielder is already after this ball,
+            // a later dispatch must not send a second fielder. (Before this
+            // fix every dispatch added another sprinting fielder, because
+            // the previous one was never cancelled.)
+            if (chasingFielder != null && chasingFielder.IsChasing) return;
 
             // Approximate landing spot in 1.2s
             Vector3 predictedIntercept = ballCurrentPos + ballVelocity * 1.2f;
@@ -137,7 +179,7 @@ namespace WCC2.Core
 
             foreach (var f in activeFielders)
             {
-                if (f == null) continue;
+                if (f == null || !f.IsAvailable) continue;
                 float dist = Vector3.Distance(f.transform.position, predictedIntercept);
                 if (dist < minDistance)
                 {
@@ -149,8 +191,35 @@ namespace WCC2.Core
             if (bestFielder != null)
             {
                 chasingFielder = bestFielder;
+                chaseBall = ball;
                 Transform throwTarget = bowlerStumps != null ? bowlerStumps : strikerStumps;
-                bestFielder.InterceptBall(predictedIntercept, throwTarget != null ? throwTarget.position : Vector3.zero);
+                bestFielder.InterceptBall(predictedIntercept, throwTarget != null ? throwTarget.position : Vector3.zero, ball);
+                Debug.Log($"[FieldManager] Nearest fielder dispatched: {bestFielder.gameObject.name} (intercept {predictedIntercept}). All other fielders hold their positions.");
+            }
+        }
+
+        /// <summary>
+        /// Calls off the current chase (if any) and sends the chaser back to
+        /// his home fielding position.
+        /// </summary>
+        public void ClearChase()
+        {
+            if (chasingFielder != null) chasingFielder.RecallToHome();
+            chasingFielder = null;
+            chaseBall = null;
+        }
+
+        /// <summary>
+        /// Calls off any chase and returns every fielder to his post.
+        /// Called when a new delivery is about to start, so no stale chaser
+        /// from the previous ball is still running.
+        /// </summary>
+        public void RecallAllFielders()
+        {
+            ClearChase();
+            foreach (var f in activeFielders)
+            {
+                if (f != null && f.IsChasing) f.RecallToHome();
             }
         }
     }
