@@ -250,7 +250,8 @@ public class MetaQuestVRManager : MonoBehaviour
             mat.color = isLeft ? new Color(0.2f, 0.6f, 1f, 0.8f) : new Color(1f, 0.4f, 0.2f, 0.8f);
             line.sharedMaterial = mat;
         }
-        controllerObj.GetComponent<XRInteractorLineVisual>() ?? controllerObj.AddComponent<XRInteractorLineVisual>();
+        if (controllerObj.GetComponent<XRInteractorLineVisual>() == null)
+            controllerObj.AddComponent<XRInteractorLineVisual>();
 
         // Visual controller palm indicator
         Transform visual = controllerObj.transform.Find("ControllerVisual");
@@ -556,19 +557,10 @@ public class MetaQuestVRManager : MonoBehaviour
                 disp.TryGetDisplayRefreshRate(out float rate);
                 Debug.Log($"[MetaQuestVR] Active XR Display Refresh Rate: {rate} Hz");
 
-                // If headset supports 90Hz / 120Hz, request optimal refresh rate
-                if (disp.TryGetAvailableDisplayRefreshRates(out var rates))
-                {
-                    foreach (var r in rates)
-                    {
-                        if (Mathf.Approximately(r, targetRefreshRate))
-                        {
-                            disp.TryRequestDisplayRefreshRate(r);
-                            Debug.Log($"[MetaQuestVR] Requested {r} Hz display mode on Meta Quest.");
-                            break;
-                        }
-                    }
-                }
+                // NOTE: TryGetAvailableDisplayRefreshRates / TryRequestDisplayRefreshRate
+                // do not exist on XRDisplaySubsystem in Unity 6000.6 (CS1061), so the
+                // explicit refresh-rate request is skipped. 90 FPS is already requested
+                // via Application.targetFrameRate above.
             }
         }
     }
