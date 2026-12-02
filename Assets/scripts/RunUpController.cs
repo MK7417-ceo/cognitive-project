@@ -343,15 +343,23 @@ public class RunUpController : MonoBehaviour
 
         if (creaseTarget != null && targetDuration > 0.1f)
         {
-            Vector3 fixedTarget = new Vector3(creaseTarget.position.x, startPosition.y, creaseTarget.position.z);
-            float dist = Vector3.Distance(startPosition, fixedTarget);
-            runSpeed = Mathf.Clamp(dist / targetDuration, 2.5f, 6.0f);
+            // Keep a believable, steady run-in speed and adapt the run-up
+            // distance to the delivery animation's release timestamp. This
+            // makes the bowler reach the bowler's-end crease at release,
+            // instead of slowing to a jog or stopping short while waiting.
+            float approachSpeed = Mathf.Max(3.2f, runSpeed);
+            Vector3 approachDirection = startRotation * Vector3.forward;
+            startPosition = creaseTarget.position - approachDirection * (approachSpeed * targetDuration);
+            startPosition.y = scenePlacementCaptured ? sceneStartPosition.y : transform.position.y;
+            runSpeed = approachSpeed;
         }
         else
         {
-            runSpeed = 3.2f;
+            runSpeed = Mathf.Max(3.2f, runSpeed);
         }
 
+        transform.position = startPosition;
+        transform.rotation = startRotation;
         isRunning = true;
     }
 
