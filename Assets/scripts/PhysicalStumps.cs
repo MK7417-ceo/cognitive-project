@@ -94,7 +94,10 @@ public class PhysicalStumps : MonoBehaviour
             if (col != null) col.isTrigger = false;
 
             var rb = stump.AddComponent<Rigidbody>();
-            rb.mass = 1.2f;
+            // Item 6: a real stump weighs ~0.30 kg (0.7112 m of willow,
+            // 0.035-0.038 m diameter, willow density ~450 kg/m3). 1.2 kg was
+            // ~4x too heavy, so a hit ball barely moved the stumps.
+            rb.mass = RealWorldPhysics.RealStumpMassKg;
             rb.isKinematic = true; // Firmly in ground until dislodged
             rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
 
@@ -121,7 +124,7 @@ public class PhysicalStumps : MonoBehaviour
 
             bail.GetComponent<Renderer>().sharedMaterial = woodMat;
             var rb = bail.AddComponent<Rigidbody>();
-            rb.mass = 0.05f;
+            rb.mass = RealWorldPhysics.RealBailMassKg; // real bail ~0.03-0.05 kg
             rb.isKinematic = true;
 
             bails[b] = bail;
