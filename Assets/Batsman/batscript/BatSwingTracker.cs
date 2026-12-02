@@ -16,8 +16,8 @@ public class BatSwingTracker : MonoBehaviour
     [Tooltip("Between block and hit threshold the ball is defensively blocked (m/s)")]
     public float blockThreshold = 1.0f;
 
-    [Tooltip("Estimated distance from bat pivot to sweet spot / blade tip (meters)")]
-    public float bladeLength = 0.70f;
+    [Tooltip("Estimated distance from bat pivot to sweet spot / blade tip (meters). Scaled in proportion to the real bat: 0.70 m for the old 0.85 m bat -> 0.80 m for the 0.965 m bat (MCC Law 5). Exact pivot-to-tip depends on the bat FBX origin — verify in a Play test.")]
+    public float bladeLength = 0.80f;
 
     private Vector3 prevRootPos;
     private Vector3 prevTipPos;
