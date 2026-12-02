@@ -10,6 +10,12 @@ public class WicketKeeper : MonoBehaviour
 
     Transform gloveAnchor;
     Vector3 homePos;
+    // The stump line the keeper must never cross toward the bowler.
+    // stumpPos = striker's stumps; awayFromBowler points from the bowler
+    // past the stumps, i.e. to the keeper's side of the line.
+    Vector3 stumpPos;
+    Vector3 awayFromBowler;
+    bool stumpLineSet;
     BallHitPhysics heldBall;
     float holdTimer;
 
@@ -26,6 +32,9 @@ public class WicketKeeper : MonoBehaviour
 
         var keeper = root.AddComponent<WicketKeeper>();
         keeper.homePos = pos;
+        keeper.stumpPos = stumpPos;
+        keeper.awayFromBowler = awayFromBowler.normalized;
+        keeper.stumpLineSet = keeper.awayFromBowler.sqrMagnitude > 0.01f;
         keeper.Construct();
         Debug.Log($"WicketKeeper: human keeper positioned at {pos}");
         return keeper;
@@ -58,8 +67,15 @@ public class WicketKeeper : MonoBehaviour
         }
 
         BallHitPhysics ball = FindLiveBall();
+        // A bowled delivery still Flying to the batsman is NOT the keeper's
+        // ball yet: he may only gather it AFTER it has passed the stumps
+        // (or the batsman). Before that he waits at home behind the stumps
+        // instead of walking up the pitch onto the delivery line and
+        // catching the ball in front of the bowler. A Hit ball (edge/shot)
+        // is live for him anywhere, as before.
         bool liveBall = ball != null &&
-            (ball.State == BallHitPhysics.BallState.Flying || ball.State == BallHitPhysics.BallState.Hit);
+            (ball.State == BallHitPhysics.BallState.Hit ||
+             (ball.State == BallHitPhysics.BallState.Flying && HasBallPassedStumps(ball.transform.position)));
 
         Vector3 target = homePos;
         float speed = 2f;
@@ -82,6 +98,12 @@ public class WicketKeeper : MonoBehaviour
                         Quaternion.LookRotation(look, Vector3.up), 10f * Time.deltaTime);
             }
 
+            // Catch check, every frame: the fastest exit speed is 42 m/s,
+            // so the ball moves at most ~0.7 m per 60 fps frame -- less than
+            // CatchRadius (1.25 m) -- so the ball is always seen inside the
+            // catch sphere on at least one frame before it can pass the
+            // keeper. HumanCricketActor disables every keeper collider, so
+            // no body capsule can deflect the ball before this check fires.
             if (Vector3.Distance(gloveAnchor.position, ballPos) <= CatchRadius)
             {
                 Catch(ball);
@@ -89,12 +111,32 @@ public class WicketKeeper : MonoBehaviour
             }
         }
 
+        // The keeper's feet never cross the stump line toward the bowler:
+        // even while tracking a Hit ball he stays on his side of the line.
+        if (stumpLineSet)
+        {
+            float alongLine = Vector3.Dot(target - stumpPos, awayFromBowler);
+            if (alongLine < 0f) target -= awayFromBowler * alongLine;
+        }
+
         target.y = 0f;
         transform.position = Vector3.MoveTowards(transform.position, target, speed * Time.deltaTime);
     }
 
+    /// <summary>True once the ball is on the keeper's side of the stump line.</summary>
+    bool HasBallPassedStumps(Vector3 ballPos)
+    {
+        if (!stumpLineSet) return true;
+        return Vector3.Dot(ballPos - stumpPos, awayFromBowler) > 0f;
+    }
+
     void Catch(BallHitPhysics ball)
     {
+        // Never steal a delivery that has not passed the stumps yet,
+        // even if some other path calls Catch() directly.
+        if (ball.State == BallHitPhysics.BallState.Flying && !HasBallPassedStumps(ball.transform.position))
+            return;
+
         // Capture BEFORE MarkCaught(): it sets the ball Dead, after which
         // WouldBeCaughtOut can no longer be read. A Flying delivery the
         // keeper gathers untouched is a dot ball (Law 33), not a dismissal.
@@ -109,7 +151,8 @@ public class WicketKeeper : MonoBehaviour
             if (runOut)
                 CricketMatchManager.Instance.ShowMessage("RUN OUT BY THE KEEPER!", Color.cyan);
             else if (caughtOut)
-                CricketMatchManager.Instance.ShowMessage("CAUGHT BY THE KEEPER!", Color.cyan);
+                // Law 33: bat-hit ball held before touching the ground.
+                CricketMatchManager.Instance.ShowMessage("OUT — CAUGHT BY THE KEEPER!", Color.cyan);
             else
                 // Training feedback only: an untouched delivery gathered by
                 // the keeper is a dot ball. Never show "CAUGHT" for it.

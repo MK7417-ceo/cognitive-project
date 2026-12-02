@@ -13,6 +13,9 @@ public class DynamicFielder : MonoBehaviour
 
     public bool IsAvailable => targetBall == null || targetBall.State == BallHitPhysics.BallState.Dead;
 
+    /// <summary>True while this fielder is committed to chasing a ball.</summary>
+    public bool IsChasing => targetBall != null && targetBall.State != BallHitPhysics.BallState.Dead;
+
     public void Initialize(Vector3 home)
     {
         homePosition = home;
@@ -33,7 +36,11 @@ public class DynamicFielder : MonoBehaviour
 
     void Update()
     {
-        if (targetBall == null || targetBall.State == BallHitPhysics.BallState.Dead)
+        // A Flying delivery is never a fielder's ball: if one was ever
+        // assigned (e.g. by an older caller), drop it and go home instead
+        // of running up the pitch to steal the bowler's delivery.
+        if (targetBall == null || targetBall.State == BallHitPhysics.BallState.Dead ||
+            targetBall.State == BallHitPhysics.BallState.Flying)
         {
             targetBall = null;
             transform.position = Vector3.MoveTowards(transform.position, homePosition, returnSpeed * Time.deltaTime);
@@ -56,6 +63,15 @@ public class DynamicFielder : MonoBehaviour
 
         transform.position = Vector3.MoveTowards(transform.position, predicted, RunSpeed * Time.deltaTime);
 
+        // Catch check, every frame, before any physics deflection can
+        // steal the ball: the fastest exit speed is 42 m/s, so the ball
+        // moves at most ~0.7 m per 60 fps frame -- less than CatchRadius
+        // (1.25 m) -- so the ball is always seen inside the catch sphere
+        // on at least one frame before it can pass the fielder. And
+        // HumanCricketActor disables every fielder collider/rigidbody, so
+        // no body capsule can deflect the ball before this check fires.
+        // (If body colliders are ever re-enabled, this ordering must be
+        // re-verified: a deflection could then beat the catch.)
         float catchHeight = targetBall.State == BallHitPhysics.BallState.Hit ? 2.5f : 2.1f;
         if (Vector3.Distance(handTarget.position, ballPosition) <= CatchRadius && ballPosition.y <= catchHeight)
             FieldBall(targetBall);
@@ -64,6 +80,8 @@ public class DynamicFielder : MonoBehaviour
     void FieldBall(BallHitPhysics ball)
     {
         if (ball == null || ball.State == BallHitPhysics.BallState.Dead) return;
+        // Never field a delivery that is still Flying to the batsman.
+        if (ball.State == BallHitPhysics.BallState.Flying) return;
 
         // Same Law 33 rule as the keeper: capture before MarkCaught().
         bool caughtOut = ball.WouldBeCaughtOut;
@@ -75,7 +93,8 @@ public class DynamicFielder : MonoBehaviour
             if (runOut)
                 CricketMatchManager.Instance.ShowMessage("RUN OUT!", Color.green);
             else if (caughtOut)
-                CricketMatchManager.Instance.ShowMessage("CAUGHT!", Color.green);
+                // Law 33: bat-hit ball held before touching the ground.
+                CricketMatchManager.Instance.ShowMessage("OUT — CAUGHT!", Color.green);
             else
                 CricketMatchManager.Instance.ShowMessage("FIELDED!", Color.green);
         }

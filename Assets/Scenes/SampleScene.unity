@@ -2648,7 +2648,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::BatSwingTracker
   hitThreshold: 3.5
   blockThreshold: 1
-  bladeLength: 0.7
+  bladeLength: 0.8
 --- !u!114 &922736485
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -3940,7 +3940,7 @@ MonoBehaviour:
   batHolder: {fileID: 2015389285}
   localPosOffset: {x: 0, y: 0, z: 0}
   localRotOffset: {x: 0, y: 0, z: 0}
-  realBatLength: 0.85
+  realBatLength: 0.965
   ensureBatCollider: 1
   enableVRGrab: 1
 --- !u!1 &1422468265
