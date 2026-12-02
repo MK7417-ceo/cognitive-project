@@ -164,19 +164,14 @@ public class RunUpController : MonoBehaviour
         Vector3 deliveryPoint = bowlerEnd + lateral * sideOffset;
         deliveryPoint.y = 0f;
 
-        // Run-up start: the bowler's scene placement. Only the fallback
-        // path (no stump set found) computes one 11.5 m behind the crease.
-        Vector3 runUpStart;
-        if (useSceneStart)
-        {
-            runUpStart = scenePlacementCaptured ? sceneStartPosition : transform.position;
-            runUpStart.y = 0f;
-        }
-        else
-        {
-            runUpStart = deliveryPoint - pitchDir * 11.5f;
-            runUpStart.y = 0f;
-        }
+        // The bowler must start BEHIND the bowler's-end crease, then run
+        // TOWARD the striker. pitchDir points from striker -> bowler's end,
+        // so the run-up start is another 11.5 m along pitchDir and the
+        // bowler faces back toward the crease (-pitchDir). Do not use the
+        // scene object's current position as the run-up start: that can put
+        // the bowler on the batsman side and make him run away from the striker.
+        Vector3 runUpStart = deliveryPoint + pitchDir * 11.5f;
+        runUpStart.y = scenePlacementCaptured ? sceneStartPosition.y : transform.position.y;
 
         // Path-clearance guard: the straight run-up line must stay clear
         // of the striker, the non-striker and the striker's stumps. Shift
@@ -203,7 +198,7 @@ public class RunUpController : MonoBehaviour
             // point shifts; the scene run-up start never moves.
             guardShift = lateral * Vector3.Dot(guardShift, lateral);
             deliveryPoint += guardShift;
-            if (!useSceneStart) runUpStart += guardShift;
+            runUpStart += guardShift;
             Debug.LogWarning($"RunUpController: run-up path shifted sideways by {guardShift.magnitude:F2} m to stay clear of players/stumps.");
         }
 
@@ -217,13 +212,10 @@ public class RunUpController : MonoBehaviour
         targetGo.transform.position = deliveryPoint;
         creaseTarget = targetGo.transform;
 
-        // Only the fallback path moves the run-up start; the scene
-        // placement is sacred and stays exactly as the user set it.
-        if (!useSceneStart)
-        {
-            startPosition = runUpStart;
-            startRotation = Quaternion.LookRotation(pitchDir, Vector3.up);
-        }
+        // Always use the corrected run-up origin beyond the bowler's end.
+        // The bowler runs back toward the crease, opposite pitchDir.
+        startPosition = runUpStart;
+        startRotation = Quaternion.LookRotation(-pitchDir, Vector3.up);
         runUpGeometryResolved = true;
     }
 
