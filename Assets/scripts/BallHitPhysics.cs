@@ -29,6 +29,13 @@ public class BallHitPhysics : MonoBehaviour
     public bool WouldBeCaughtOut => State == BallState.Hit && bounces == 0;
     public bool CanCallRun => State == BallState.Hit && !boundaryResolved && !outcomeRecorded;
 
+    /// <summary>
+    /// True once the bat has touched this ball - a real hit OR a defensive
+    /// block. Used by MatchAnalytics for the Hand-Eye skill (% of swings
+    /// with contact). A still bat (leave / miss) never sets this.
+    /// </summary>
+    public bool TouchedBat => touchedBat;
+
     /// <summary>True once this hit ball has crossed the boundary.</summary>
     public bool IsBoundaryResolved { get { return boundaryResolved; } }
 
@@ -618,9 +625,11 @@ public class BallHitPhysics : MonoBehaviour
         // Still bat: leave / miss.
         if (batSpeed < tracker.blockThreshold) return;
 
-        // Slow swing: block, not a shot.
+        // Slow swing: block, not a shot. The bat still touched the ball,
+        // so this counts as contact (Hand-Eye), just not as a hit.
         if (!tracker.IsRealSwing())
         {
+            touchedBat = true;
             MetaQuestVRManager.Instance?.TriggerBatHaptics(0.45f, 0.08f);
             OnBlock();
             return;
@@ -716,7 +725,22 @@ public class BallHitPhysics : MonoBehaviour
             dir.Normalize();
             rb.linearVelocity = dir * 7f + Vector3.up * 2.5f;
             rb.angularVelocity = Random.insideUnitSphere * 8f;
-            Debug.Log("BallHitPhysics: EDGED! flying to the keeper...");
+
+            // Law 33 (Caught): the ball touched the bat, so a catch taken
+            // before it touches the ground is OUT -- even though this was
+            // only a defensive block, not a full swing. Mark it a live hit
+            // ball (same as a real swing) so WouldBeCaughtOut and
+            // MarkCaught() adjudicate a keeper/slip catch as CAUGHT BEHIND
+            // instead of a dot ball. Before this fix the ball stayed in
+            // State == Flying with touchedBat unset, so the keeper gathering
+            // it was always scored a dot.
+            touchedBat = true;
+            State = BallState.Hit;
+            bounces = 0;
+            boundaryResolved = false;
+            lifeTimer = 14f;
+            CricketAudioSystem.Instance?.PlayEdgeSnick(transform.position);
+            Debug.Log("BallHitPhysics: EDGED! flying to the keeper (live hit ball, catch = OUT)...");
         }
         else
         {

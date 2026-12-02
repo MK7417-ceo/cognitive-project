@@ -35,7 +35,7 @@ namespace WCC2.Core
         [Header("Match Settings")]
         [Min(1)] public int totalOvers = 5;
         [Min(1)] public int wicketsPerSide = 10;
-        public float boundaryDistanceMeters = 65f;
+        public float boundaryDistanceMeters = 70f; // Real-world boundary (Law 19); keep in sync with CricketMatchManager.boundaryRadius / RealGroundSize.
 
         [Header("Current Inning Live Scoreboard")]
         public int currentInning = 1;
@@ -108,6 +108,12 @@ namespace WCC2.Core
 
             CurrentState = MatchInningState.BowlerRunUp;
 
+            // Item 13: a new delivery starts with every fielder back at his
+            // post — no stale chaser from the previous ball may still be
+            // running when the bowler starts his run-up.
+            fieldManager?.RecallAllFielders();
+            FindAnyObjectByType<FieldingManager>()?.RecallAll();
+
             if (strikerBatsman != null && activeBall != null)
             {
                 strikerBatsman.BindIncomingBall(activeBall);
@@ -157,10 +163,16 @@ namespace WCC2.Core
             };
             WagonWheelHistory.Add(entry);
 
-            // Pass ball to fielders
-            if (fieldManager != null && activeBall != null)
+            // Pass ball to fielders — but only when a fielder can still get
+            // to it. A certain boundary (4/6) needs no chase: sending a
+            // fielder after a ball that is already leaving the field is how
+            // extra fielders ended up running for no reason.
+            // Item 13: the live ball is passed along so the ONE dispatched
+            // fielder ends the chase with a real pickup (catch/pick up).
+            if (fieldManager != null && activeBall != null && runsScored < 4)
             {
-                fieldManager.DispatchFielders(activeBall.transform.position, result.ExitVelocity);
+                BallHitPhysics ballPhysics = activeBall.GetComponent<BallHitPhysics>();
+                fieldManager.DispatchFielders(activeBall.transform.position, result.ExitVelocity, ballPhysics);
             }
 
             CompleteDelivery(true, runsScored);
