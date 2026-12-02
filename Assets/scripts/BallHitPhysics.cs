@@ -49,6 +49,16 @@ public class BallHitPhysics : MonoBehaviour
     bool outcomeRecorded;
     bool adjudicatedWide;
     bool touchedBat;
+    /// <summary>
+    /// MCC Law 32.1.2: if the ball has been in contact with any OTHER player
+    /// or an umpire before striking the wicket, the striker is NOT out
+    /// Bowled. Set on collision with a fielder, the keeper, the non-striker
+    /// or an umpire (see IsOtherPlayer). Contact with the striker's own bat
+    /// or person does NOT prevent a bowled dismissal — Law 32.1.1, "played
+    /// on" — so touchedBat is deliberately NOT checked in OnBowled.
+    /// </summary>
+    bool touchedOtherPlayer;
+    public bool TouchedOtherPlayer => touchedOtherPlayer;
     Vector3 pitchPoint;
 
     public BowlingManager DeliveringBowler { get; set; }
@@ -70,9 +80,12 @@ public class BallHitPhysics : MonoBehaviour
 
     void OnTriggerEnter(Collider other)
     {
-        if (State != BallState.Flying || rb == null) return;
+        if (rb == null) return;
+        if (State != BallState.Flying && State != BallState.Hit) return;
 
-        // 1) Wicket zone -> bowled.
+        // 1) Wicket zone -> bowled. A ball the batsman hit that comes back
+        // onto his own stumps is still bowled (Law 32.1.1, "played on"), so
+        // the Hit state is allowed here too — only a Dead ball is ignored.
         var zone = other.GetComponent<WicketZone>();
         if (zone == null) zone = other.GetComponentInParent<WicketZone>();
         if (zone != null)
@@ -80,6 +93,8 @@ public class BallHitPhysics : MonoBehaviour
             OnBowled();
             return;
         }
+
+        if (State != BallState.Flying) return;
 
         // 2) Bat trigger fallback (only if some bat collider is still a
         // trigger in a scene). The solid-collider path in OnCollisionEnter
@@ -96,6 +111,13 @@ public class BallHitPhysics : MonoBehaviour
 
     void OnCollisionEnter(Collision collision)
     {
+        // MCC Law 32.1.2: note contact with any other player or an umpire.
+        // A later wicket hit on this delivery is then NOT a bowled dismissal.
+        // (Checked first; the striker's own bat/body is not an "other
+        // player" — see IsOtherPlayer.)
+        if (State == BallState.Flying && !touchedOtherPlayer && collision.contactCount > 0)
+            touchedOtherPlayer = IsOtherPlayer(collision.gameObject);
+
         // Phase 1: solid bat contact FIRST, before pitch/stump logic.
         // This is the real-world bat: direction and speed come from the
         // contact point, the bat face, and the bat's velocity there.
@@ -264,15 +286,73 @@ public class BallHitPhysics : MonoBehaviour
 
     // ---------------- BOWLED ----------------
 
+    /// <summary>
+    /// Law 32.1.2 "any other player or an umpire": a fielder, the keeper,
+    /// the non-striker, or an umpire. The striker himself is excluded
+    /// (Law 32.1.1: his bat/person does not save him), and the bowler is
+    /// excluded on purpose — the ball spawns at his hand and could brush
+    /// his own collider at release, which would wrongly cancel every bowled
+    /// dismissal. Fielder/keeper/umpire colliders are disabled in this build
+    /// (HumanCricketActor), so those branches are future-proofing for when
+    /// their colliders are enabled; the non-striker branch is live now.
+    /// </summary>
+    static bool IsOtherPlayer(GameObject go)
+    {
+        if (go == null) return false;
+        if (go.GetComponentInParent<DynamicFielder>() != null) return true;
+        if (go.GetComponentInParent<WicketKeeper>() != null) return true;
+        var pm = go.GetComponentInParent<PlayerMovement>();
+        if (pm != null && pm.gameObject.name.Contains("NonStriker")) return true;
+        Transform t = go.transform;
+        while (t != null)
+        {
+            if (t.name.StartsWith("Umpire_")) return true;
+            t = t.parent;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Second bowled-detection path (item 4): called by StumpHitDetector
+    /// when the ball physically strikes a solid stump. The trigger zone is
+    /// the primary path, but a fast ball can in principle reach a stump
+    /// without the trigger firing, so the solid hit resolves the dismissal
+    /// too. Safe to call twice: OnBowled no-ops once the ball is Dead.
+    /// </summary>
+    public void TryBowledFromStumpHit(Vector3 hitPoint, Vector3 hitVelocity)
+    {
+        if (State != BallState.Flying && State != BallState.Hit) return;
+        OnBowled(hitPoint);
+    }
+
     void OnBowled()
     {
-        if (State != BallState.Flying) return;
+        OnBowled(transform.position);
+    }
+
+    void OnBowled(Vector3 hitPoint)
+    {
+        if (State != BallState.Flying && State != BallState.Hit) return;
+
+        // MCC Law 32.1.2: the ball touched another player or an umpire
+        // before the wicket — NOT out Bowled. Leave the ball live: it
+        // deflects off the solid stumps and the delivery resolves as a dot
+        // when it settles. The stumps stay standing (StumpHitDetector
+        // applies the same rule), so there is no fall without an OUT.
+        // (Bat/person contact does NOT save the batsman — Law 32.1.1,
+        // "played on" — so touchedBat is deliberately not checked here.)
+        if (touchedOtherPlayer)
+        {
+            Debug.Log("BallHitPhysics: wicket hit after contact with another player/umpire — NOT bowled (Law 32.1.2).");
+            return;
+        }
+
         State = BallState.Dead;
         Resolve(CricketMatchManager.DeliveryResult.Wicket);
         Vector3 incoming = rb.linearVelocity;
 
         var stumps = FindAnyObjectByType<StumpsPhysics>();
-        if (stumps != null) stumps.KnockDown(incoming);
+        if (stumps != null) stumps.KnockDown(incoming, hitPoint);
         CricketAudioSystem.Instance?.PlayStumpsHit(transform.position);
 
         // Deflect back off the stumps with a pop-up, like a real bowled ball.
@@ -284,7 +364,7 @@ public class BallHitPhysics : MonoBehaviour
         rb.angularVelocity = Random.insideUnitSphere * 10f;
 
         var ui = CricketMatchManager.Instance;
-        if (ui != null) ui.ShowMessage("BOWLED HIM!", Color.red);
+        if (ui != null) ui.ShowMessage("OUT — BOWLED!", Color.red, 3f);
 
         lifeTimer = 4f;
         Debug.Log($"BallHitPhysics: bowled! incoming {incoming.magnitude:F1} m/s");

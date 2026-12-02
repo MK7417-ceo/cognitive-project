@@ -24,6 +24,15 @@ public class CricketMatchManager : MonoBehaviour
     [Range(1, 2)] public int inningsPerMatch = 2;
 
     public StumpsPhysics Stumps { get; private set; }
+
+    /// <summary>
+    /// Item 4: the physical 3-stump + 2-bail wicket at the striker's end
+    /// (MCC Law 8). This is the VISIBLE wicket whose bails fly and whose
+    /// stump is knocked loose when the ball strikes it. <see cref="Stumps"/>
+    /// is the invisible trigger zone used for reliable hit detection.
+    /// </summary>
+    public PhysicalStumps PhysicalWicket { get; private set; }
+
     public Vector3 PitchCentre { get; private set; }
 
     Text bigMessage;
@@ -123,27 +132,13 @@ public class CricketMatchManager : MonoBehaviour
 
         Vector3 pitchWicketPos = pitchWicketObj.transform.position;
 
-        // Clean up any extra/duplicate wickets and extra lines (strictly keep only the pitch wicket)
-        var extraStriker = GameObject.Find("PhysicalStumps_Striker");
-        if (extraStriker != null) Destroy(extraStriker);
-        var extraNonStriker = GameObject.Find("PhysicalStumps_NonStriker");
-        if (extraNonStriker != null) Destroy(extraNonStriker);
+        // Item 4: the physical 3-stump + 2-bail wicket is the visible wicket
+        // now — it is built below and must NOT be destroyed here. It used to
+        // be deleted and replaced by the invisible trigger alone, so the
+        // stumps could never visibly fall. Only duplicate crease markings
+        // are cleaned up; PhysicalStumps.Build removes its own duplicate.
         var extraCreases = GameObject.Find("MCC_Crease_Markings");
         if (extraCreases != null) Destroy(extraCreases);
-
-        // Ensure real pitch wicket & bails are fully visible and active
-        var pitchStumps = GameObject.Find("stumps batsman side");
-        if (pitchStumps != null)
-        {
-            foreach (var r in pitchStumps.GetComponentsInChildren<Renderer>(true))
-                r.enabled = true;
-        }
-        var pitchBails = GameObject.Find("bails");
-        if (pitchBails != null)
-        {
-            foreach (var r in pitchBails.GetComponentsInChildren<Renderer>(true))
-                r.enabled = true;
-        }
 
         // Attach hit detection trigger directly to the real pitch wicket
         try
@@ -153,6 +148,38 @@ public class CricketMatchManager : MonoBehaviour
         catch (System.Exception e)
         {
             Debug.LogError($"CricketMatchManager: stumps build failed: {e.Message}\n{e.StackTrace}");
+        }
+
+        // Item 4: build the physical 3-stump + 2-bail wicket at the same spot
+        // (MCC Law 8: 0.7112 m high, 0.2286 m wide). The trigger above detects
+        // the hit reliably; this is the visible wicket whose bails fly and
+        // whose stump is knocked loose when the ball strikes it. Build hides
+        // the scene's static stumps/bails renderers and aligns to their exact
+        // crease position. If it fails, fall back to the static wicket so the
+        // match still has a visible wicket (the trigger still detects hits).
+        try
+        {
+            Vector3 pitchDir = pitchWicketPos - bowlerPos;
+            pitchDir.y = 0f;
+            if (pitchDir.sqrMagnitude < 0.01f) pitchDir = Vector3.forward;
+            pitchDir.Normalize();
+            PhysicalWicket = PhysicalStumps.Build(pitchWicketPos, pitchDir, isStrikerEnd: true);
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogError($"CricketMatchManager: physical wicket build failed: {e.Message}\n{e.StackTrace}");
+            var pitchStumps = GameObject.Find("stumps batsman side");
+            if (pitchStumps != null)
+            {
+                foreach (var r in pitchStumps.GetComponentsInChildren<Renderer>(true))
+                    r.enabled = true;
+            }
+            var pitchBails = GameObject.Find("bails");
+            if (pitchBails != null)
+            {
+                foreach (var r in pitchBails.GetComponentsInChildren<Renderer>(true))
+                    r.enabled = true;
+            }
         }
 
         try
@@ -225,11 +252,9 @@ public class CricketMatchManager : MonoBehaviour
             Debug.LogError($"CricketMatchManager: batting-run setup failed: {e.Message}");
         }
 
-        // Clean up any extra / duplicate wickets from previous runs
-        var lingeringStriker = GameObject.Find("PhysicalStumps_Striker");
-        if (lingeringStriker != null) Destroy(lingeringStriker);
-        var lingeringNonStriker = GameObject.Find("PhysicalStumps_NonStriker");
-        if (lingeringNonStriker != null) Destroy(lingeringNonStriker);
+        // Clean up any extra / duplicate crease markings from previous runs.
+        // The physical wicket is NOT destroyed here (item 4) — it is the
+        // visible wicket, and PhysicalStumps.Build removes its own duplicate.
         var lingeringCreases = GameObject.Find("MCC_Crease_Markings");
         if (lingeringCreases != null) Destroy(lingeringCreases);
 
