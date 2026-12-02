@@ -34,11 +34,24 @@ public class BallHitPhysics : MonoBehaviour
 
     // Real-world tuning.
     const float BallMass = 0.156f;          // kg, real cricket ball
+    const float BallRadius = 0.036f;        // m, real cricket ball (0.072 m diameter)
     const float HitTransfer = 1.35f;        // bat speed -> ball speed multiplier
     const float MaxExitSpeed = 42f;         // m/s (~151 km/h, elite six)
     const float MinExitSpeed = 8f;
 
+    // In-flight aero (real cricket ball, sea level). Drag uses the standard
+    // Cd 0.31. Magnus uses the physically-derived constant k ~ 4.5e-5:
+    // at 160 rad/s backspin and 35 m/s that is ~1.5 m/s^2 of drift, like a
+    // real swinging ball. WCC2's BallController uses 0.00045, ~10x too
+    // strong (it would bend the ball ~15 m/s^2), so it is NOT reused here.
+    const float AirDensity = 1.225f;        // kg/m^3
+    const float DragCoefficient = 0.31f;
+    const float MagnusCoefficient = 4.5e-5f;
+
     Rigidbody rb;
+    Collider ballCollider;
+    Vector3 lastVelocity;   // pre-collision velocity, for the mid-pitch wall fix
+    bool deliverySpinApplied;
     int bounces;
     bool boundaryResolved;
     bool hasPitched;   // first ground contact: apply delivery-type pitch behaviour
@@ -56,6 +69,183 @@ public class BallHitPhysics : MonoBehaviour
     void Awake()
     {
         rb = GetComponent<Rigidbody>();
+
+        // Real ground bounce (item 3): the stadium FBX MeshColliders carry
+        // NO PhysicMaterial, so the ball's 0.6 bounciness was averaged
+        // against Unity's default material (bounciness 0) and every bounce
+        // flattened to ~0.3. A runtime material with Maximum bounce combine
+        // makes the bounce NOT depend on the stadium mesh having a material.
+        ballCollider = GetComponent<Collider>();
+        if (ballCollider != null)
+        {
+            var mat = new PhysicMaterial("BallGroundBounce");
+            mat.bounciness = 0.75f;
+            mat.dynamicFriction = 0.4f;
+            mat.staticFriction = 0.4f;
+            mat.bounceCombine = PhysicMaterialCombine.Maximum;
+            mat.frictionCombine = PhysicMaterialCombine.Average;
+            ballCollider.material = mat;
+        }
+
+        // Anti-sink / anti-tunnel: a 35 m/s ball moves ~0.7 m per fixed
+        // step against a 0.072 m ball and a thin ground mesh, so discrete
+        // collision could let it sink through. ContinuousDynamic + correct
+        // mass keep it on the surface.
+        if (rb != null)
+        {
+            rb.mass = BallMass;
+            rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            rb.interpolation = RigidbodyInterpolation.Interpolate;
+        }
+
+        // Give the pitch/ground colliders a real material too (once per
+        // session). Runs before the first ball can pitch.
+        PitchGroundPhysics.EnsureGroundMaterial();
+    }
+
+    void FixedUpdate()
+    {
+        if (rb != null && !rb.isKinematic)
+            lastVelocity = rb.linearVelocity;
+
+        // In-flight physics, delivery only: real drag + Magnus drift, and
+        // the spin the delivery type implies (the scene's variation
+        // spinTorque values are all zero, so without this the ball would
+        // carry no spin at all and spin/seam could never act on it).
+        if (State == BallState.Flying && rb != null && !rb.isKinematic)
+        {
+            EnsureDeliverySpin();
+            ApplyFlightAero();
+        }
+    }
+
+    /// <summary>
+    /// The delivery type IS the spin specification (BallFlightData.spinKind);
+    /// the scene never fills in a spin torque, so a ball launched with zero
+    /// angular velocity would never turn or drift. Give it the spin its
+    /// delivery implies, once, before the first pitch. Rates are chosen so
+    /// the pitch slip model reproduces the old fixed turn (2.4 / 2.6 m/s):
+    /// turn = grip * BallRadius * spinRateAboutForward, so
+    /// spinRate = turn / (grip * BallRadius). Backspin is about the
+    /// negative lateral axis (top of the ball moving against travel),
+    /// which is what gives a real ball its lift.
+    /// </summary>
+    void EnsureDeliverySpin()
+    {
+        if (deliverySpinApplied || hasPitched) return;
+        var flight = GetComponent<BallFlightData>();
+        if (flight == null) return;
+        if (rb.angularVelocity.sqrMagnitude > 1f) return; // real torque already set
+
+        Vector3 forward = flight.deliveryDirection;
+        forward.y = 0f;
+        if (forward.sqrMagnitude < 0.01f)
+        {
+            Vector3 flat = rb.linearVelocity; flat.y = 0f;
+            if (flat.sqrMagnitude < 0.01f) return;
+            forward = flat.normalized;
+        }
+        else forward.Normalize();
+        Vector3 lateral = Vector3.Cross(Vector3.up, forward).normalized;
+
+        PitchParameters(flight.spinKind, flight.isLeftArm,
+            out _, out _, out float grip, out _, out float turn);
+        // Spin about the travel axis: its contact-patch slip is sideways,
+        // which is what turns the ball after pitching. Sign follows the
+        // old fixed-turn convention (off-spin RA -2.4, leg-spin RA +2.6,
+        // googly opposite, mirrored for left arm).
+        float forwardSpin = grip > 0.01f ? -turn / (grip * BallRadius) : 0f;
+
+        Vector3 spin;
+        switch (flight.spinKind)
+        {
+            case BallFlightData.SpinKind.OffSpin:
+                spin = forward * forwardSpin - lateral * 40f + Vector3.up * 60f;
+                break;
+            case BallFlightData.SpinKind.LegSpin:
+                spin = forward * forwardSpin - lateral * 40f - Vector3.up * 60f;
+                break;
+            case BallFlightData.SpinKind.Googly:
+                spin = forward * forwardSpin - lateral * 40f + Vector3.up * 60f;
+                break;
+            case BallFlightData.SpinKind.Bouncer:
+                spin = -lateral * 180f;
+                break;
+            case BallFlightData.SpinKind.Yorker:
+                spin = -lateral * 120f;
+                break;
+            default: // Fast: upright seam, backspin.
+                spin = -lateral * 160f;
+                break;
+        }
+
+        rb.angularVelocity = spin;
+        deliverySpinApplied = true;
+    }
+
+    /// <summary>
+    /// Drag + Magnus in flight. Skipped when the WCC2 BallController on
+    /// this ball is already doing aero (standalone AIBowler path), so the
+    /// forces are never applied twice to the same ball.
+    /// </summary>
+    void ApplyFlightAero()
+    {
+        var wcc = GetComponent<WCC2.Core.BallController>();
+        if (wcc != null && (wcc.Phase == WCC2.Core.BallPhase.FlightToPitch ||
+                             wcc.Phase == WCC2.Core.BallPhase.PostPitchFlight))
+            return;
+
+        Vector3 v = rb.linearVelocity;
+        float speed = v.magnitude;
+        if (speed < 0.5f) return;
+
+        // Drag: F = -0.5 * Cd * rho * A * |v| * v.
+        float area = Mathf.PI * BallRadius * BallRadius;
+        Vector3 drag = -0.5f * DragCoefficient * AirDensity * area * speed * v;
+        rb.AddForce(drag, ForceMode.Force);
+
+        // Magnus: F = k * (omega x v). Gives swing/drift from the spin.
+        Vector3 magnus = MagnusCoefficient * Vector3.Cross(rb.angularVelocity, v);
+        rb.AddForce(magnus, ForceMode.Force);
+    }
+
+    /// <summary>
+    /// Pitch parameters per delivery type. Restitution makes the bounce
+    /// height depend on the incoming speed (real physics, not a fixed
+    /// kick): a fast ball arriving at -6 m/s vertical bounces back at
+    /// ~+3.3 m/s and reaches the batsman around knee height. Retention is
+    /// how much pace survives the pitch (fast skids, spin grips). Grip is
+    /// how much of the contact-patch slip friction converts into turn /
+    /// pace change. Seam is the random seam deviation for fast balls.
+    /// Turn is the old fixed lateral turn (m/s) the slip model must
+    /// reproduce; ApplyPitchBehaviour itself never adds it directly.
+    /// </summary>
+    static void PitchParameters(BallFlightData.SpinKind kind, bool leftArm,
+        out float restitution, out float retention, out float grip,
+        out float seamDegrees, out float turn)
+    {
+        restitution = 0.55f; retention = 0.94f; grip = 0.25f; seamDegrees = 3.0f; turn = 0f;
+        switch (kind)
+        {
+            case BallFlightData.SpinKind.OffSpin:
+                restitution = 0.60f; retention = 0.85f; grip = 0.60f; seamDegrees = 0f;
+                turn = leftArm ? 2.4f : -2.4f;
+                break;
+            case BallFlightData.SpinKind.LegSpin:
+                restitution = 0.60f; retention = 0.85f; grip = 0.60f; seamDegrees = 0f;
+                turn = leftArm ? -2.6f : 2.6f;
+                break;
+            case BallFlightData.SpinKind.Googly:
+                restitution = 0.60f; retention = 0.85f; grip = 0.60f; seamDegrees = 0f;
+                turn = leftArm ? 2.6f : -2.6f;
+                break;
+            case BallFlightData.SpinKind.Bouncer:
+                restitution = 0.68f; retention = 0.92f; grip = 0.30f; seamDegrees = 0f;
+                break;
+            case BallFlightData.SpinKind.Yorker:
+                restitution = 0.45f; retention = 0.90f; grip = 0.30f; seamDegrees = 0f;
+                break;
+        }
     }
 
     void OnDestroy()
@@ -111,9 +301,38 @@ public class BallHitPhysics : MonoBehaviour
             }
         }
 
+        // WALL FIX: a delivery was hitting something in mid-pitch (a
+        // humanoid, a panel, a sightscreen, a stands mesh wall) and
+        // bouncing back before it ever reached the batsman. A delivery
+        // must ONLY be stopped by: bat, stumps, or the ground. Any other
+        // solid hit while Flying is NOT a wall - restore the pre-collision
+        // velocity and ignore that collider for this ball, so the ball
+        // reaches the batsman. This does NOT affect Hit balls: fielding /
+        // catching after a shot still works normally.
+        if (State == BallState.Flying && collision.contactCount > 0)
+        {
+            // Stumps are NOT a wall: a solid stump hit below is bowled,
+            // so never ignore it here.
+            var solidStumps = collision.gameObject.GetComponentInParent<StumpsPhysics>();
+            bool isGround = false;
+            foreach (var cp in collision.contacts)
+                if (cp.normal.y > 0.5f) { isGround = true; break; }
+            if (!isGround && solidStumps == null)
+            {
+                var otherCol = collision.collider;
+                if (otherCol != null && ballCollider != null)
+                    Physics.IgnoreCollision(ballCollider, otherCol, true);
+                if (rb != null && lastVelocity.sqrMagnitude > 0.01f)
+                    rb.linearVelocity = lastVelocity;
+                Debug.Log($"BallHitPhysics: ignored non-pitch obstacle '{collision.gameObject.name}' mid-flight, ball continues to batsman.");
+                return;
+            }
+        }
+
         // First pitch: react like the real delivery type (fast skids, spin
-        // turns, bouncer climbs, yorker stays low). Overrides the bouncy
-        // material for this one contact only.
+        // turns, bouncer climbs, yorker stays low). The bounce is derived
+        // from the impact itself (restitution + slip friction), so a faster
+        // ball bounces higher and a spinner really turns off its spin.
         if (State == BallState.Flying && !hasPitched)
         {
             foreach (var cp in collision.contacts)
@@ -123,7 +342,7 @@ public class BallHitPhysics : MonoBehaviour
                     hasPitched = true;
                     pitchPoint = cp.point;
                     CricketAudioSystem.Instance?.PlayPitchBounce(cp.point);
-                    ApplyPitchBehaviour();
+                    ApplyPitchBehaviour(cp.normal);
                     break;
                 }
             }
@@ -174,70 +393,71 @@ public class BallHitPhysics : MonoBehaviour
     // ---------------- PITCH BEHAVIOUR ----------------
     // Different deliveries react differently off the pitch, like real cricket.
     // The delivery type was tagged at spawn by BowlingManager (BallFlightData).
-    void ApplyPitchBehaviour()
+    // This is derived from the impact itself, not a fixed velocity kick:
+    //   - Bounce height = incoming normal speed x restitution (a faster ball
+    //     bounces higher; a yorker stays low, a bouncer climbs).
+    //   - Pace after pitching = tangential speed x retention (fast skids
+    //     through, spin grips and slows).
+    //   - Turn = friction opposing the contact-patch slip. The patch moves
+    //     with the centre plus the spin (omega x r), so spin about the
+    //     travel axis slips sideways and friction turns the ball that way
+    //     (real turn), while side-spin changes the pace. No spin on the
+    //     ball means no turn, which is why EnsureDeliverySpin gives every
+    //     delivery the spin its type implies.
+    //   - Seam: a fast ball landing on its seam jags a few degrees.
+    // Later bounces (after a hit) are pure PhysicMaterial physics.
+    void ApplyPitchBehaviour(Vector3 contactNormal)
     {
         if (rb == null) return;
 
-        var flight = GetComponent<BallFlightData>();
+        Vector3 normal = contactNormal.sqrMagnitude > 0.01f
+            ? contactNormal.normalized : Vector3.up;
         Vector3 v = rb.linearVelocity;
+        var flight = GetComponent<BallFlightData>();
 
-        Vector3 flat = v; flat.y = 0f;
-        if (flat.sqrMagnitude < 0.01f) return;
-        flat.Normalize();
-        Vector3 lateral = Vector3.Cross(Vector3.up, flat); // sideways to travel
+        PitchParameters(flight != null ? flight.spinKind : BallFlightData.SpinKind.Fast,
+            flight != null && flight.isLeftArm,
+            out float restitution, out float retention, out float grip,
+            out float seamDegrees, out _);
 
-        Vector3 nv;
-        float turn = 0f;
+        // Split the incoming velocity at the contact normal.
+        float vN = Vector3.Dot(v, normal);
+        Vector3 vT = v - normal * vN;
 
-        if (flight != null)
+        // Contact-patch slip, split into along-travel and across-travel.
+        // Across-travel slip is what turns the ball; along-travel slip
+        // only nudges the pace.
+        Vector3 slip = Vector3.Cross(rb.angularVelocity, -normal * BallRadius);
+        Vector3 slipT = slip - normal * Vector3.Dot(slip, normal);
+        Vector3 flatV = vT; flatV.y = 0f;
+        Vector3 fwd = flatV.sqrMagnitude > 0.01f ? flatV.normalized
+            : (flight != null ? flight.deliveryDirection : Vector3.forward);
+        fwd.y = 0f;
+        if (fwd.sqrMagnitude < 0.01f) fwd = Vector3.forward;
+        fwd.Normalize();
+        Vector3 latAxis = Vector3.Cross(normal, fwd).normalized;
+        float slipLat = Vector3.Dot(slipT, latAxis);
+        float slipFwd = Vector3.Dot(slipT, fwd);
+
+        float outVn = -vN * restitution;
+        Vector3 outVt = vT * retention;
+        outVt -= latAxis * (slipLat * grip);
+        outVt -= fwd * (slipFwd * grip * 0.5f);
+
+        // Seam deviation for fast deliveries.
+        if (seamDegrees > 0f)
         {
-            bool la = flight.isLeftArm;
-            switch (flight.spinKind)
-            {
-                case BallFlightData.SpinKind.Fast:
-                    // Seam/fast: skids through, keeps its pace.
-                    nv = v * 0.94f + Vector3.up * 1.0f;
-                    break;
-                case BallFlightData.SpinKind.OffSpin:
-                    // Fingerspin: grips and turns (mirrored for left-arm orthodox).
-                    turn = la ? 2.4f : -2.4f;
-                    nv = v * 0.8f + lateral * turn + Vector3.up * 2.0f;
-                    break;
-                case BallFlightData.SpinKind.LegSpin:
-                    // Wristspin: turns the other way (mirrored for left-arm wrist).
-                    turn = la ? -2.6f : 2.6f;
-                    nv = v * 0.8f + lateral * turn + Vector3.up * 2.0f;
-                    break;
-                case BallFlightData.SpinKind.Googly:
-                    // Wrong'un: turns OPPOSITE to the leg-spinner's stock ball.
-                    turn = la ? 2.6f : -2.6f;
-                    nv = v * 0.8f + lateral * turn + Vector3.up * 2.0f;
-                    break;
-                case BallFlightData.SpinKind.Bouncer:
-                    // Climbs steeply off the pitch.
-                    nv = v * 0.9f + Vector3.up * 4.5f;
-                    break;
-                case BallFlightData.SpinKind.Yorker:
-                    // Stays low and skids under the bat.
-                    nv = new Vector3(v.x * 0.9f, v.y * 0.25f, v.z * 0.9f);
-                    break;
-                default:
-                    nv = v * 0.94f + Vector3.up * 1.0f;
-                    break;
-            }
-        }
-        else
-        {
-            nv = v * 0.94f + Vector3.up * 1.0f;
+            float dev = Random.Range(-seamDegrees, seamDegrees);
+            outVt = Quaternion.AngleAxis(dev, normal) * outVt;
         }
 
-        rb.linearVelocity = nv;
+        rb.linearVelocity = outVt + normal * outVn;
 
-        // Visible spin on turning balls.
-        if (turn != 0f)
-            rb.angularVelocity = lateral * turn * 6f;
+        // Friction also takes spin off the ball.
+        rb.angularVelocity *= 1f - 0.25f * grip;
 
-        Debug.Log($"BallHitPhysics: pitched as {(flight != null ? flight.spinKind.ToString() : "Fast?")} (leftArm={(flight != null && flight.isLeftArm)})");
+        Debug.Log($"BallHitPhysics: pitched as {(flight != null ? flight.spinKind.ToString() : "Fast?")} (leftArm={(flight != null && flight.isLeftArm)}) " +
+            $"in {v.magnitude:F1} m/s (vn {vN:F1}) -> out {rb.linearVelocity.magnitude:F1} m/s (vn {outVn:F1}), restitution {restitution:F2}, grip {grip:F2}");
     }
 
     // Called by the wicket-keeper on a catch.
