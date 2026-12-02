@@ -277,6 +277,12 @@ public class CricketMatchManager : MonoBehaviour
         // body from the first-person camera. Runs after all Start-phase
         // runtime actors exist (fielders, keeper, umpires, non-striker clone).
         StartCoroutine(PlayerScaleNormalizer.NormalizeNextFrame());
+
+        // Item 5: the only batsman is the real VR player. Hide the scene
+        // batsman model a few frames later (after normalization measures it
+        // and the non-striker clone is built from it). Its root stays as
+        // the logical striker anchor at the crease.
+        StartCoroutine(VRBatsmanVisibility.HideSceneBatsmanNextFrames());
     }
 
     BowlingManager FindHumanBowlerTemplate()

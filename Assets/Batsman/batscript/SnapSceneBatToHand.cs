@@ -1,11 +1,16 @@
 using UnityEngine;
+using UnityEngine.XR;
 
 /// <summary>
 /// Corrects the cricket bat's size, placement, and orientation.
 /// Automatically snaps the bat directly into the batsman's hands (BatHolder),
 /// strips out any giant scale distortions or skyward offsets, scales the bat
-/// to authentic real-world dimensions (~0.85m), and points the blade downwards
+/// to authentic real-world dimensions (0.965 m, MCC Law 5), and points the blade downwards
 /// in the proper batting stance.
+///
+/// Item 5: the VR player IS the batsman. When a real VR right controller is
+/// tracked, the bat parents to it instead of the scene batsman's BatHolder.
+/// On PC (no headset) it stays on BatHolder and the mouse swing keeps working.
 /// </summary>
 [ExecuteAlways]
 public class SnapSceneBatToHand : MonoBehaviour
@@ -22,8 +27,12 @@ public class SnapSceneBatToHand : MonoBehaviour
     public Vector3 localRotOffset = new Vector3(0f, 0f, 0f);
 
     [Header("Realistic Dimensions")]
-    [Tooltip("Standard adult cricket bat length in meters (typically 0.85m / 33.5 inches)")]
-    public float realBatLength = 0.85f;
+    [Tooltip("Standard adult cricket bat length in meters (MCC Law 5: maximum 0.965 m / 38 inches)")]
+    public float realBatLength = 0.965f;
+
+    [Header("VR Hand Tracking (Item 5)")]
+    [Tooltip("When a real VR right controller is tracked, the bat parents to it instead of the scene batsman's BatHolder — the VR player IS the batsman. PC fallback (no headset) keeps BatHolder + mouse swing.")]
+    public bool attachToVRRightHand = true;
 
     [Header("Real Bat Physics (Phase 1)")]
     [Tooltip("Give the bat a solid (non-trigger) collider from its mesh bounds, so the ball bounces off the blade with real physics instead of passing through or relying on a trigger.")]
@@ -59,10 +68,41 @@ public class SnapSceneBatToHand : MonoBehaviour
             }
         }
 
-        if (batInstance == null || batHolder == null || batInstance.transform.parent != batHolder)
+        if (batInstance == null || batHolder == null || batInstance.transform.parent != GetPreferredBatHolder())
         {
             FixBatAndAttachToHand();
         }
+    }
+
+    /// <summary>
+    /// True only when a real headset/controller is actually tracked — not
+    /// merely when the runtime controller objects exist (the VR manager
+    /// builds those even with no headset connected).
+    /// </summary>
+    public static bool IsVRHandTracked()
+    {
+        if (XRSettings.isDeviceActive) return true;
+        var right = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
+        return right.isValid;
+    }
+
+    /// <summary>
+    /// Where the bat belongs right now. When a real VR right controller is
+    /// tracked, the bat parents to it — the VR player IS the batsman.
+    /// Otherwise (PC, no headset) it stays on the scene batsman's BatHolder.
+    /// </summary>
+    public Transform GetPreferredBatHolder()
+    {
+        if (attachToVRRightHand && IsVRHandTracked())
+        {
+            var vr = MetaQuestVRManager.Instance;
+            if (vr != null && vr.rightControllerObj != null)
+                return vr.rightControllerObj.transform;
+
+            var rightHand = GameObject.Find("RightHand Controller");
+            if (rightHand != null) return rightHand.transform;
+        }
+        return batHolder;
     }
 
     /// <summary>
@@ -78,10 +118,15 @@ public class SnapSceneBatToHand : MonoBehaviour
             return;
         }
 
-        // 1. Reset ALL child transform distortions (removes 400x scale & skyward position offsets)
+        // Item 5: VR right hand when a headset is tracked, else BatHolder.
+        Transform holder = GetPreferredBatHolder();
+        if (holder == null) holder = batHolder;
+
+        // 1. Reset ALL child transform distortions (removes 400x scale & skyward position offsets).
+        // The XRI handle attach (VR_BatHandleAttach) keeps its grip offset.
         foreach (Transform child in batInstance.GetComponentsInChildren<Transform>(true))
         {
-            if (child != batInstance.transform)
+            if (child != batInstance.transform && child.name != "VR_BatHandleAttach")
             {
                 child.localPosition = Vector3.zero;
                 child.localRotation = Quaternion.identity;
@@ -89,8 +134,9 @@ public class SnapSceneBatToHand : MonoBehaviour
             }
         }
 
-        // 2. Parent the bat directly under the batsman's hand (BatHolder)
-        batInstance.transform.SetParent(batHolder, false);
+        // 2. Parent the bat directly under the holder's hand (BatHolder on PC,
+        // tracked right controller in VR)
+        batInstance.transform.SetParent(holder, false);
         batInstance.transform.localPosition = Vector3.zero;
         batInstance.transform.localRotation = Quaternion.identity;
 
@@ -103,8 +149,9 @@ public class SnapSceneBatToHand : MonoBehaviour
 
             if (maxDim > 0.001f)
             {
-                // Account for the batsman/hand's lossy scale
-                float parentScale = Mathf.Abs(batHolder.lossyScale.y);
+                // Account for the holder's lossy scale (BatHolder sits under
+                // the scaled batsman model on PC; the VR controller is scale 1)
+                float parentScale = Mathf.Abs(holder.lossyScale.y);
                 if (parentScale < 0.0001f) parentScale = 1f;
 
                 float targetUniformScale = realBatLength / (maxDim * parentScale);
