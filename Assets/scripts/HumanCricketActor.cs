@@ -51,6 +51,14 @@ public static class HumanCricketActor
 
         actor.SetActive(true);
 
+        // Item 6: a fielder/keeper/umpire with no collider is a ghost — the
+        // ball passes straight through them. Give every created actor one
+        // solid body capsule (1.7 m, 70 kg) with its feet on the ground, so
+        // the ball can physically hit them. Kinematic on purpose: they are
+        // animation-driven, so physics never blocks their movement, but the
+        // (dynamic) ball still bounces off them.
+        RealWorldPhysics.EnsureBodyCollider(actor, actorName);
+
         Animator[] animators = actor.GetComponentsInChildren<Animator>(true);
         foreach (Animator animator in animators)
         {

@@ -171,6 +171,10 @@ public class SnapSceneBatToHand : MonoBehaviour
         rb.detectCollisions = true;
         rb.interpolation = RigidbodyInterpolation.Interpolate;
         rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+        // Item 6: a real cricket bat weighs 1.1-1.4 kg (~1.18 kg). The body
+        // is kinematic (the hand moves it), so the mass changes no behaviour
+        // today — it is the correct value if the bat ever goes dynamic.
+        rb.mass = RealWorldPhysics.RealBatMassKg;
 
         // Solid collider on the mesh child, sized from the mesh itself, so it
         // always matches the visible blade whatever the FBX import scale was.
