@@ -178,6 +178,13 @@ public class VRLobbyManager : MonoBehaviour
         // CollectBowlers();
         Time.timeScale = 1f;
         RestorePlayerRigToMatch();
+
+        // The saved rig spot is the scene XR Origin position, which is NOT
+        // the batsman spot (it sits metres off the pitch, off the bowling
+        // line). The VR manager knows the true stance: 1.2 m in front of
+        // the striker's stumps, facing the bowler.
+        if (MetaQuestVRManager.Instance != null)
+            MetaQuestVRManager.Instance.AlignPlayerToCrease();
         foreach (var b in bowlers)
         {
             if (b != null) b.gameObject.SetActive(true);
@@ -296,9 +303,10 @@ public class VRLobbyManager : MonoBehaviour
         Vector3 pos = pavilionPos;
         if (RigIsXROrigin())
         {
-            // Keep the rig's own height (its camera offset adds eye
-            // height on top). Only the horizontal position changes.
-            pos.y = playerRig.position.y;
+            // An XR Origin stands ON the floor (y = ground): the headset
+            // reports the player's real eye height above it. Keeping the
+            // scene rig's 1.4487 m height would float the player.
+            pos.y = pavilionGroundY;
         }
         else
         {
